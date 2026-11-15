@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.10.0] - 2026-11-15
+
+### Added
+- Headless build button on each Build Profiles row, launching a separate Unity batch-mode process from a temporary saved project copy with an output picker, build log, completion reporting, and automatic copy cleanup.
+- Require agents to commit completed task changes while excluding unrelated work.
+
 ## [2.9.2] - 2026-11-06
 
 ### Fixed

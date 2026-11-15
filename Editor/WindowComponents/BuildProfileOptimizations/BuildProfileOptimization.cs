@@ -59,6 +59,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
             BuildExplanation("Game Name", "The name of the game extracted from the profile name.");
             BuildExplanation("Active", "Whether this profile is currently set as the active build profile.");
             BuildExplanation("Scenes", "Number of scenes included in this build profile.");
+            BuildExplanation("Headless build", "Starts a separate Unity batch-mode process from a saved project copy. Choose an output path; build logs are saved beside it. The copy requires a fresh asset import and is removed when the process exits.");
         }
 
         static void BuildExplanation(string label, string explanation)
@@ -118,6 +119,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "First Scene"}, width = 80, minWidth = 60, canSort = true},
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Active"}, width = 60, minWidth = 60, canSort = true},
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Scenes"}, width = 80, minWidth = 60, canSort = true},
+                    new MultiColumnHeaderState.Column() {headerContent = new GUIContent("Headless build"), width = 130, minWidth = 120, canSort = false, allowToggleVisibility = false},
                 });
 
             _buildProfileTree = new BuildProfileTree(treeViewState, new MultiColumnHeader(_multiColumnHeaderState), treeModel);

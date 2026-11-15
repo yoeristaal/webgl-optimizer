@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using CrazyGames.TreeLib;
 using UnityEditor;
-using UnityEditor.Build.Profile;
-using UnityEditor.Build.Reporting;
 using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 
@@ -144,47 +142,13 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                 case 5: // Scenes (count)
                     GUI.Label(cellRect, item.data.SceneCount.ToString());
                     break;
-                case 6: // Build and Run button
-                    if (GUI.Button(cellRect, "Build & Run"))
+                case 6:
+                    using (new EditorGUI.DisabledScope(HeadlessProfileBuild.IsRunning || EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer))
                     {
-                        BuildAndRunProfile(item.data.Profile);
+                        if (GUI.Button(cellRect, new GUIContent(HeadlessProfileBuild.IsRunning ? "Build running..." : "Headless build", "Build this profile in a separate Unity batch-mode process without launching the player.")))
+                            HeadlessProfileBuild.Start(item.data.Profile);
                     }
                     break;
-            }
-        }
-
-        private void BuildAndRunProfile(BuildProfile profile)
-        {
-            try
-            {
-                Debug.Log($"Switching to build profile: {profile.name}");
-
-                // Set this profile as the active profile
-                BuildProfile.SetActiveBuildProfile(profile);
-
-                Debug.Log($"Starting Build and Run for profile: {profile.name}");
-
-                // Build and Run using the Build Profiles API
-                var buildOptions = new BuildPlayerWithProfileOptions
-                {
-                    buildProfile = profile,
-                    options = BuildOptions.AutoRunPlayer
-                };
-
-                var report = BuildPipeline.BuildPlayer(buildOptions);
-
-                if (report.summary.result == BuildResult.Succeeded)
-                {
-                    Debug.Log($"Build and Run succeeded for profile: {profile.name}");
-                }
-                else
-                {
-                    Debug.LogError($"Build and Run failed for profile: {profile.name}. Result: {report.summary.result}");
-                }
-            }
-            catch (Exception e)
-            {
-                Debug.LogError($"Error during Build and Run for profile {profile.name}: {e.Message}");
             }
         }
 

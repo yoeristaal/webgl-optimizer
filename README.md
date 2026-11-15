@@ -74,6 +74,14 @@ The audio clip optimizations tool works very similar to the texture optimization
 
 ![Audio optimizations](Docs/audio.png?raw=true "Audio optimizations")
 
+## Build profiles
+
+Each row in **Build Profiles** has a **Headless build** button. Choose the build output path, including the platform extension where required (such as `.exe`, `.app`, or `.apk`); for WebGL, choose the output directory name. Unity starts a separate process with `-batchmode -nographics`, using that row's profile without switching the open Editor's active profile or launching the player.
+
+The builder saves assets and offers to save modified scenes, then copies `Assets`, `Packages`, and `ProjectSettings` into a temporary project. It imports assets from scratch, so allow extra time and disk space. Local package references resolve to their original locations. Custom build scripts that need other files from the project root must arrange those files separately; symbolic links in the copied directories are rejected.
+
+One headless build runs at a time. Script assembly reloads in the open Editor are deferred until it finishes. Keep the Editor open to receive completion or failure messages in the Console. The build log is saved at `<output>.headless.log`, and the temporary project is removed after the process exits. The same Unity installation must have the target platform's build support and a valid license for batch builds.
+
 ## Build logs analyzer
 
 The build logs analyzer parses the Editor.log file to extract the list of files included in your build and the space they occupy. You can use this utility to furthermore analyze the files included in your project.
