@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.10.1] - 2026-11-15
+
+### Fixed
+- Remove local headless-build validation artifacts whose Unity API stubs caused duplicate-type compiler errors in consuming projects, and require standalone validation files to stay outside Unity-imported package directories.
+
 ## [2.10.0] - 2026-11-15
 
 ### Added
