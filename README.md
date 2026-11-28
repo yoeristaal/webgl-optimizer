@@ -93,3 +93,6 @@ Similar to the texture optimizer, you can toggle the "Include files from Package
 ## CrazyGames
 
 We can also help your game become popular on the web. You can submit your game on CrazyGames [here](https://developer.crazygames.com/).
+## Persistent build size queries
+
+WebGL Optimizer 2.11 exports versioned JSON inventories and optimization findings after builds. Query largest files, review candidates, report freshness and before/after deltas from Python or the Editor API without switching tabs. See [build size reporting and integration](BUILD-SIZE-REPORTS.md).

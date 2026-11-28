@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.11.0] - 2026-11-28
+
+### Added
+- Persistent versioned JSON build inventories, packed-object and delivered-file sizes, importer evidence and separate optimization findings, with atomic successful snapshots and freshness checks.
+- Read-only Python CLI and Editor API for largest assets/outputs, suspicious and unoptimized assets, historical deltas and report coverage; preserve reports from temporary headless builds.
+- Texture, audio, font, Resources, StreamingAssets and shader review findings, integration documentation, query regression tests and compilation validation against real Unity assemblies.
+
 ## [2.10.1] - 2026-11-15
 
 ### Fixed

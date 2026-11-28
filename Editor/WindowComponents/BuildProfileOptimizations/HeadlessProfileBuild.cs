@@ -38,6 +38,8 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
             var name = profile.name;
             var snapshot = Path.Combine(Path.GetTempPath(), "WebGLOptimizer", Guid.NewGuid().ToString("N"));
             var log = output + ".headless.log";
+            // The temporary project is deleted after the build; retain reports in the original project.
+            var inventory = Path.Combine(project, "BuildReports", "WebGLOptimizer", "headless", Guid.NewGuid().ToString("N"));
             IsRunning = true;
             // Keep the continuation alive until copying, launching, and monitoring have finished.
             EditorApplication.LockReloadAssemblies();
@@ -68,6 +70,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                         FileName = executable,
                         Arguments = "-batchmode -nographics -quit -projectPath " + Quote(snapshot)
                             + " -activeBuildProfile " + Quote(profilePath)
+                            + " -webglOptimizerReportDirectory " + Quote(inventory)
                             + " -build " + Quote(output) + " -logFile " + Quote(log),
                         WorkingDirectory = snapshot,
                         UseShellExecute = false,
@@ -82,7 +85,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                 });
 
                 if (exitCode == 0)
-                    Debug.Log($"Headless build succeeded for {name}. Output: {output}. Log: {log}");
+                    Debug.Log($"Headless build succeeded for {name}. Output: {output}. Log: {log}. Inventory: {inventory}");
                 else
                     Debug.LogError($"Headless build failed for {name} (exit code {exitCode}). See {log}");
             }

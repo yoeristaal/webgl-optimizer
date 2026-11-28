@@ -33,7 +33,10 @@
 ExportedObj/
 .consulo/
 *.csproj
-/Tests~/
+/Tests~/*
+!/Tests~/test_build_sizes.py
+!/Tests~/validate-compile.ps1
+__pycache__/
 *.unityproj
 *.sln
 *.suo
