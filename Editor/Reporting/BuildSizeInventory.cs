@@ -91,8 +91,20 @@ namespace CrazyGames.Reporting
             Debug.Log("WebGL Optimizer inventory: " + CaptureLatest());
         }
 
-        /// <summary>Also callable by -executeMethod, Beacon, or an Editor integration.</summary>
+        /// <summary>For Editor integrations; use ExportLatest for -executeMethod, ExportLatestJson for Beacon.</summary>
         public static string CaptureLatest() => Capture(BuildReport.GetLatestReport());
+
+        /// <summary>Beacon method contract: accepts a JSON string and returns JSON. Input is reserved.</summary>
+        public static string ExportLatestJson(string json)
+        {
+            return JsonUtility.ToJson(new ExportResult { reportPath = CaptureLatest() });
+        }
+
+        [Serializable] private sealed class ExportResult
+        {
+            public int schemaVersion = 1;
+            public string reportPath;
+        }
 
         public static SizeInventory Read(string path = null)
         {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.11.1] - 2026-11-28
+
+### Fixed
+- Correct the reporting folder's invalid GUID so Unity imports the reporting assembly source, and validate Editor metadata GUIDs during regression checks.
+- Add the Beacon-compatible `ExportLatestJson(string json)` entry point and correct the integration instructions to use its JSON result.
+
 ## [2.11.0] - 2026-11-28
 
 ### Added

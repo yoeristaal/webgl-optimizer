@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,17 @@ spec.loader.exec_module(query)
 
 
 class BuildSizeQueries(unittest.TestCase):
+    def test_editor_metadata_guids_are_valid_and_unique(self):
+        seen = {}
+        editor = SCRIPT.parents[1] / "Editor"
+        for path in sorted(editor.rglob("*.meta")):
+            match = re.search(r"^guid: (\S+)\s*$", path.read_text(encoding="utf-8-sig"), re.MULTILINE)
+            self.assertIsNotNone(match, str(path))
+            guid = match.group(1)
+            self.assertRegex(guid, r"^[0-9a-f]{32}$", str(path))
+            self.assertNotIn(guid, seen, str(path) + " duplicates " + str(seen.get(guid)))
+            seen[guid] = path
+
     def setUp(self):
         self.report = dict(schemaVersion=1, platform="WebGL", profilePath="", packedAssetsAvailable=True,
                            outputPath="/build/before", assets=[dict(path="Assets/large.png", packedBytes=4000, sourceBytes=100),

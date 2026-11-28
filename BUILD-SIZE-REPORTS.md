@@ -19,7 +19,8 @@ Use `BuildOptions.DetailedBuildReport` for best coverage. Missing packed data is
 For an existing successful build, use **Tools > WebGL Optimizer > Export latest build inventory**, or call:
 
 ```csharp
-CrazyGames.Reporting.BuildSizeInventory.ExportLatest(); // void, usable with -executeMethod or Beacon method
+CrazyGames.Reporting.BuildSizeInventory.ExportLatest(); // void, usable with -executeMethod
+string resultJson = CrazyGames.Reporting.BuildSizeInventory.ExportLatestJson("{}"); // Beacon method
 string path = CrazyGames.Reporting.BuildSizeInventory.CaptureLatest();
 var report = CrazyGames.Reporting.BuildSizeInventory.Read();
 var largest = CrazyGames.Reporting.BuildSizeInventory.LargestAssets(20);
@@ -27,7 +28,13 @@ var warnings = CrazyGames.Reporting.BuildSizeInventory.Findings("warning");
 string[] stale = CrazyGames.Reporting.BuildSizeInventory.StaleReasons();
 ```
 
-Beacon's method operation can invoke `CrazyGames.Reporting.BuildSizeInventory.ExportLatest` with no arguments. The Unity batch entry point is `-executeMethod CrazyGames.Reporting.BuildSizeInventory.ExportLatest`. All Editor API calls run on the main thread. An export cannot replace a newer successful build, and exporting the same build again preserves its original observation. To inspect new settings, rebuild.
+Beacon's method operation requires a public static string method with one string parameter. Invoke `CrazyGames.Reporting.BuildSizeInventory.ExportLatestJson` with `json` set to `"{}"`; the returned JSON contains `schemaVersion: 1` and `reportPath`. Input is reserved and currently ignored. For example:
+
+```powershell
+beacon --project E:/Unity/Codex/Codex execute method --id export-build-sizes --args '{"method":"CrazyGames.Reporting.BuildSizeInventory.ExportLatestJson","json":"{}"}' --wait --timeout 120
+```
+
+The Unity batch entry point remains `-executeMethod CrazyGames.Reporting.BuildSizeInventory.ExportLatest`. All Editor API calls run on the main thread. An export cannot replace a newer successful build, and exporting the same build again preserves its original observation. To inspect new settings, rebuild.
 
 ## Files and preservation
 
