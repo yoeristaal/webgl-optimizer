@@ -127,7 +127,12 @@ namespace CrazyGames.Reporting
             if (File.Exists(LatestPath))
             {
                 var previous = Read();
-                if (previous.buildId == report.summary.guid.ToString()) return LatestPath;
+                if (previous.buildId == report.summary.guid.ToString())
+                {
+                    if (BuildSizeInventoryCallback.Complete(report))
+                        WriteAttempt("Succeeded", previous.buildId, "Existing successful inventory preserved.");
+                    return LatestPath;
+                }
                 if (DateTime.Parse(previous.buildEndedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind) > report.summary.buildEndedAt.ToUniversalTime())
                     throw new InvalidOperationException("An older build cannot replace the last successful inventory.");
             }
@@ -194,6 +199,7 @@ namespace CrazyGames.Reporting
             AtomicWrite(Path.Combine(ReportDirectory, snapshot.buildId + "-" + DateTime.UtcNow.Ticks + ".json"), json);
             AtomicWrite(LatestPath, json);
             WriteAttempt("Succeeded", snapshot.buildId, "");
+            BuildSizeInventoryCallback.Complete(report);
             return LatestPath;
         }
 
@@ -401,31 +407,94 @@ namespace CrazyGames.Reporting
     public sealed class BuildSizeInventoryCallback : IPreprocessBuildWithReport, IPostprocessBuildWithReport
     {
         private static BuildReport pending;
-        static BuildSizeInventoryCallback() { EditorApplication.quitting += Flush; }
+        private static double nextPoll;
+        private static bool flushing;
+        private static string TicketPath => Path.Combine(BuildSizeInventory.ReportDirectory, "pending-capture.json");
+        static BuildSizeInventoryCallback()
+        {
+            EditorApplication.quitting += Flush;
+            EditorApplication.delayCall += Flush;
+            EditorApplication.update += Poll;
+        }
         public int callbackOrder => int.MaxValue;
         public void OnPreprocessBuild(BuildReport report)
         {
-            try { BuildSizeInventory.WriteAttempt("Started", report.summary.guid.ToString(), "An unfinished or failed build must not replace the last successful inventory."); }
+            try
+            {
+                SaveTicket(report, false);
+                BuildSizeInventory.WriteAttempt("Started", report.summary.guid.ToString(), "An unfinished or failed build must not replace the last successful inventory.");
+            }
             catch (Exception ex) { Debug.LogWarning("WebGL Optimizer inventory status: " + ex.Message); }
         }
         public void OnPostprocessBuild(BuildReport report)
         {
             // The final BuildResult and compressed outputs are available after the build call completes.
             pending = report;
+            try { SaveTicket(report, true); }
+            catch (Exception ex) { Debug.LogWarning("WebGL Optimizer pending capture: " + ex.Message); }
             EditorApplication.delayCall += Flush;
         }
+
+        private static void SaveTicket(BuildReport report, bool postprocessed)
+        {
+            BuildSizeInventory.AtomicWrite(TicketPath, JsonUtility.ToJson(new CaptureRecoveryTicket
+            {
+                buildId = report.summary.guid.ToString(), startedUtc = report.summary.buildStartedAt.ToUniversalTime().ToString("O"),
+                outputPath = Path.GetFullPath(report.summary.outputPath), postprocessed = postprocessed
+            }, true));
+        }
+
+        private static void Poll()
+        {
+            if (EditorApplication.timeSinceStartup < nextPoll) return;
+            nextPoll = EditorApplication.timeSinceStartup + 1;
+            Flush();
+        }
+
+        internal static bool Complete(BuildReport report)
+        {
+            if (!File.Exists(TicketPath)) return false;
+            var ticket = JsonUtility.FromJson<CaptureRecoveryTicket>(File.ReadAllText(TicketPath));
+            if (ticket != null && ticket.Matches(report.summary.guid.ToString(), report.summary.buildStartedAt.ToUniversalTime().ToString("O"), report.summary.outputPath))
+            {
+                File.Delete(TicketPath);
+                pending = null;
+                return true;
+            }
+            return false;
+        }
+
         private static void Flush()
         {
-            if (pending == null) return;
-            var report = pending;
-            pending = null;
-            try { BuildSizeInventory.Capture(report); }
+            if (flushing || BuildPipeline.isBuildingPlayer || EditorApplication.isCompiling || EditorApplication.isUpdating || !File.Exists(TicketPath)) return;
+            flushing = true;
+            BuildReport report = null;
+            try
+            {
+                var ticket = JsonUtility.FromJson<CaptureRecoveryTicket>(File.ReadAllText(TicketPath));
+                if (ticket == null || ticket.schemaVersion != 1) throw new InvalidDataException("Invalid pending capture ticket.");
+                report = pending == null ? BuildReport.GetLatestReport() : pending;
+                var action = ticket.Decide(false, report != null, report == null ? "" : report.summary.guid.ToString(),
+                    report == null ? "" : report.summary.buildStartedAt.ToUniversalTime().ToString("O"),
+                    report == null ? "" : report.summary.outputPath, report == null ? "" : report.summary.result.ToString());
+                if (action == CaptureRecoveryAction.Wait) return;
+                if (action != CaptureRecoveryAction.Capture)
+                    throw new InvalidOperationException("Pending capture cannot use latest Unity report: " + action + ". Last successful inventory preserved; explicitly export a successful matching build report.");
+                BuildSizeInventory.Capture(report);
+            }
             catch (Exception ex)
             {
                 Debug.LogWarning("WebGL Optimizer inventory preserved: " + ex.Message);
-                try { BuildSizeInventory.WriteAttempt("CaptureFailed", report == null ? "" : report.summary.guid.ToString(), ex.Message); }
+                try
+                {
+                    BuildSizeInventory.WriteAttempt("CaptureFailed", report == null ? "" : report.summary.guid.ToString(), ex.Message);
+                    // Failure is durable in status.json. Do not retry and warn every update.
+                    File.Delete(TicketPath);
+                    pending = null;
+                }
                 catch (Exception statusError) { Debug.LogWarning(statusError.Message); }
             }
+            finally { flushing = false; }
         }
     }
 }

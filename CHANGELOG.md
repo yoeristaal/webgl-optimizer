@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.11.2] - 2026-11-28
+
+### Fixed
+- Persist pending build inventory capture across domain reloads and resume only for a matching completed build when the Editor is idle; preserve successful reports on failed, missing or mismatched recovery.
+- Add recovery identity/lifecycle regression checks and clarify explicit post-build capture, recovery files and missing packed-asset coverage.
+
 ## [2.11.1] - 2026-11-28
 
 ### Fixed

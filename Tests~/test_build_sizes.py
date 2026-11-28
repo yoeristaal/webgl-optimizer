@@ -95,6 +95,10 @@ class BuildSizeQueries(unittest.TestCase):
             snapshot.write_text(json.dumps(report))
             before = snapshot.read_bytes()
             self.assertFalse(query.status(report, snapshot)["stale"])
+            report["packedAssetsAvailable"] = False
+            self.assertTrue(any("coverage missing" in r for r in query.status(report, snapshot)["reasons"]))
+            self.assertEqual([], query.largest(dict(assets=[dict(path="Assets/no-size", packedBytes=-1)])))
+            report["packedAssetsAvailable"] = True
             (root / "status.json").write_text(json.dumps(dict(schemaVersion=1, state="Started", buildId="failed")))
             self.assertTrue(query.status(report, snapshot)["stale"])
             source.write_bytes(b"changed")

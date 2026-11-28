@@ -14,6 +14,14 @@ try {
     [System.IO.File]::WriteAllText($projectPath, $project)
     dotnet build $projectPath --nologo --verbosity quiet
     if ($LASTEXITCODE -ne 0) { throw 'Unity assembly compilation failed.' }
+    $checks = Join-Path $temporary 'Recovery'
+    New-Item -ItemType Directory -Path $checks | Out-Null
+    $recoverySource = [System.Security.SecurityElement]::Escape((Join-Path $repository 'Editor/Reporting/CaptureRecoveryTicket.cs'))
+    $recoveryTests = [System.Security.SecurityElement]::Escape((Join-Path $PSScriptRoot 'CaptureRecoveryChecks.cs'))
+    $checksProject = Join-Path $checks 'Recovery.csproj'
+    [System.IO.File]::WriteAllText($checksProject, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems><NuGetAudit>false</NuGetAudit></PropertyGroup><ItemGroup><Compile Include="' + $recoverySource + '"/><Compile Include="' + $recoveryTests + '"/></ItemGroup></Project>')
+    dotnet run --project $checksProject --verbosity quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Capture recovery regression checks failed.' }
 } finally {
     $resolved = [System.IO.Path]::GetFullPath($temporary)
     $testRoot = [System.IO.Path]::GetFullPath($PSScriptRoot) + [System.IO.Path]::DirectorySeparatorChar

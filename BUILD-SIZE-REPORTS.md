@@ -1,12 +1,12 @@
 # Build size inventory and query contract (schema 1)
 
-Install WebGL Optimizer 2.11.0 or point the Unity package dependency at this checkout:
+Install WebGL Optimizer 2.11.2 or point the Unity package dependency at this checkout:
 
 ```json
 "com.yoeristaal.webgloptimizer": "file:E:/Github/webgl-optimizer"
 ```
 
-Build the player normally. The Editor callback exports after completion, and also flushes on Editor quit for batch builds. Build wrappers should explicitly capture after `BuildPipeline.BuildPlayer` returns to guarantee the export before a forced process exit:
+Build the player normally. The Editor callback writes a durable pending ticket before the build, updates it after postprocessing, and exports when the Editor is idle. Initialization after a domain reload resumes pending capture using Unity's latest report, validating build start time, output path and finalized GUID. Quit also attempts a flush. Build wrappers should explicitly capture after `BuildPipeline.BuildPlayer` returns to guarantee the export before a forced process exit:
 
 ```csharp
 var report = BuildPipeline.BuildPlayer(options);
@@ -14,7 +14,7 @@ if (report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded)
     CrazyGames.Reporting.BuildSizeInventory.Capture(report);
 ```
 
-Use `BuildOptions.DetailedBuildReport` for best coverage. Missing packed data is reported explicitly. No instrumentation is needed in player/game code. Exporting a saved report does not rerun the build or reconstruct historical importer settings.
+Use `BuildOptions.DetailedBuildReport` for best coverage. Unity may still return empty packed data on an incremental build: `packedAssetsAvailable: false` and the coverage notes explicitly mark this as missing coverage, and packed deltas are rejected. A successful file inventory does not imply asset attribution is available. If attribution remains empty, consider a deliberate `BuildOptions.CleanBuildCache | BuildOptions.DetailedBuildReport` rebuild in your build wrapper. The exporter does not change build options or clear caches itself. No instrumentation is needed in player/game code. Exporting a saved report does not rerun the build or reconstruct historical importer settings.
 
 For an existing successful build, use **Tools > WebGL Optimizer > Export latest build inventory**, or call:
 
@@ -45,6 +45,7 @@ BuildReports/WebGLOptimizer/
   latest-success.json           # atomic pointer-by-copy to the latest complete successful snapshot
   <buildId>-<captureTicks>.json  # immutable snapshots for comparisons
   status.json                   # latest attempt state, separate from the successful inventory
+  pending-capture.json          # durable identity of the build awaiting capture; removed on completion
 ```
 
 Paths are exposed by `ReportDirectory` and `LatestPath`. Use `-webglOptimizerReportDirectory <absolute-directory>` to override the directory in batch mode. Store reports outside Assets and outside the build output directory. They contain local paths and asset names; share them deliberately. History is retained until the caller removes it.
@@ -52,6 +53,8 @@ Paths are exposed by `ReportDirectory` and `LatestPath`. Use `-webglOptimizerRep
 The package's headless profile button stores reports in `BuildReports/WebGLOptimizer/headless/<runId>/` in the original project, surviving temporary-project deletion. Query these using `--report`. Their source/settings paths refer to the deleted temporary project, so freshness checks flag unavailable source coverage; captured build sizes remain usable. These runs do not replace the main Editor's latest report.
 
 `status.json` has `schemaVersion`, `state`, `buildId`, `observedUtc`, `message`. States: `Started`, `Succeeded`, `CaptureFailed`. Failed/cancelled builds that never reach postprocessing leave `Started`: this means **unfinished or failed**, never successful. Report-write failures warn without failing the player build. A failed/cancelled/missing build report never overwrites `latest-success.json`.
+
+Recovery waits during building, compiling/importing or an unknown build result. A missing, failed/cancelled or different latest report records `CaptureFailed` and removes the pending ticket rather than capturing the wrong build. Explicit `Capture(report)` also completes its matching ticket, preventing duplicate exports after reload. Forced process termination before the ticket can be written, a missing native Unity report, or a build started before upgrading this callback cannot be recovered automatically: explicitly export the matching successful report or rebuild. Recovery does not establish why an earlier export was missed. The managed recovery regression checks exercise persisted identity and decisions; the Unity reload/callback lifecycle still requires a consuming-project build test.
 
 ## JSON size semantics
 
