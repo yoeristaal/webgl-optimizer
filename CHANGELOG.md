@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.11.3] - 2026-11-28
+
+### Documentation
+- Recommend a controlled clean rebuild after atlas creation or membership changes when incremental WebGL sizes remain unchanged, comparing completed outputs and distinguishing measurements from suspected cache causes.
+
 ## [2.11.2] - 2026-11-28
 
 ### Fixed

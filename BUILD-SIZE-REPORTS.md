@@ -1,6 +1,6 @@
 # Build size inventory and query contract (schema 1)
 
-Install WebGL Optimizer 2.11.2 or point the Unity package dependency at this checkout:
+Install WebGL Optimizer 2.11.3 or point the Unity package dependency at this checkout:
 
 ```json
 "com.yoeristaal.webgloptimizer": "file:E:/Github/webgl-optimizer"
@@ -15,6 +15,8 @@ if (report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded)
 ```
 
 Use `BuildOptions.DetailedBuildReport` for best coverage. Unity may still return empty packed data on an incremental build: `packedAssetsAvailable: false` and the coverage notes explicitly mark this as missing coverage, and packed deltas are rejected. A successful file inventory does not imply asset attribution is available. If attribution remains empty, consider a deliberate `BuildOptions.CleanBuildCache | BuildOptions.DetailedBuildReport` rebuild in your build wrapper. The exporter does not change build options or clear caches itself. No instrumentation is needed in player/game code. Exporting a saved report does not rerun the build or reconstruct historical importer settings.
+
+After creating sprite atlases or changing atlas membership, unchanged incremental WebGL output sizes can justify a clean comparison build. Save the intended atlas/importer settings, verify atlas inclusion, and deliberately rebuild with `BuildOptions.CleanBuildCache | BuildOptions.DetailedBuildReport` into a clean, dedicated output directory. Keep scenes, platform, profile and compression settings comparable. Unity documents [CleanBuildCache](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/BuildOptions.CleanBuildCache.html) as clearing cached build results and rebuilding scripts and player data. Compare the completed packed entries and delivered files, including final compressed artifacts; intermediate files may still change before the build finishes. A reduction after the clean rebuild is a measured result. Stale incremental data or atlas invalidation remains a possible explanation unless independently reproduced; the size change alone does not prove a cache defect. A source sprite's RGBA32 importer format also does not establish that its original texture was shipped when a compressed atlas may replace it—prioritize actual packed contributions.
 
 For an existing successful build, use **Tools > WebGL Optimizer > Export latest build inventory**, or call:
 
