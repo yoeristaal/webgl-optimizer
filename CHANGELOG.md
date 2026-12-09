@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.11.4] - 2026-12-09
+
+### Documentation
+- Add `TODO.md` with the findings of the 2026-12-08 code review (headless build timeout and reload lock, Python 3.9/3.10 timestamp parsing, corrupt snapshot recovery, capture cost, report retention) and a `BUGS.md` intake list.
+
 ## [2.11.3] - 2026-11-28
 
 ### Documentation
