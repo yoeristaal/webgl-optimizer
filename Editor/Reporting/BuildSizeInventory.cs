@@ -11,62 +11,6 @@ using UnityEngine;
 
 namespace CrazyGames.Reporting
 {
-    [Serializable] public sealed class SizeInventory
-    {
-        public int schemaVersion = 1;
-        public string buildId, capturedUtc, buildEndedUtc, unityVersion, projectPath, platform, profilePath, outputPath;
-        public string settingsFingerprint;
-        public bool detailedBuildReport, packedAssetsAvailable;
-        public string[] staleAtCapture;
-        public string[] coverageNotes;
-        public List<OutputSize> outputs = new List<OutputSize>();
-        public List<PackedSize> packedAssets = new List<PackedSize>();
-        public List<AssetSize> assets = new List<AssetSize>();
-        public List<SizeFinding> findings = new List<SizeFinding>();
-    }
-
-    [Serializable] public sealed class OutputSize
-    {
-        public string path, role, compression, lastWriteUtc;
-        public long fileBytes = -1, compressedDownloadBytes = -1, buildReportBytes = -1;
-    }
-
-    [Serializable] public sealed class PackedSize
-    {
-        public string container, path, type, guid;
-        public long localId, packedBytes;
-    }
-
-    [Serializable] public sealed class AssetSize
-    {
-        public string path, sourcePath, guid, type, inclusion, dependencyHash, sourceWriteUtc, metaWriteUtc;
-        public long sourceBytes = -1, importedBytes = -1, packedBytes = -1, compressedDownloadBytes = -1;
-        public long estimatedRgbaBaseBytes = -1;
-        public TextureSizeSettings texture;
-        public AudioSizeSettings audio;
-    }
-
-    [Serializable] public sealed class TextureSizeSettings
-    {
-        public int sourceWidth, sourceHeight, importedWidth, importedHeight, maxSize;
-        public bool platformOverride, sourceHasAlpha, alphaIsTransparency, readable, mipmaps;
-        public string platform, format, actualFormat, compression, alphaSource, alphaUsage, npotScale, spriteMode;
-        public bool crunch;
-    }
-
-    [Serializable] public sealed class AudioSizeSettings
-    {
-        public string platform, compression, loadType, sampleRateSetting;
-        public bool platformOverride, forceToMono, preloadAudioData, loadInBackground;
-        public float quality, duration;
-        public int channels, frequency;
-    }
-
-    [Serializable] public sealed class SizeFinding
-    {
-        public string path, code, severity, reason, evidence, recommendation;
-    }
-
     /// <summary>Read-only build inventory. All Unity API calls must run on the Editor main thread.</summary>
     public static class BuildSizeInventory
     {
@@ -109,7 +53,10 @@ namespace CrazyGames.Reporting
         public static SizeInventory Read(string path = null)
         {
             var inventory = JsonUtility.FromJson<SizeInventory>(File.ReadAllText(path ?? LatestPath));
-            if (inventory == null || inventory.schemaVersion != 1) throw new InvalidDataException("Unsupported inventory schema");
+            if (inventory == null || inventory.schemaVersion < 1 || inventory.schemaVersion > SizeInventory.CurrentSchemaVersion)
+                throw new InvalidDataException("Unsupported inventory schema");
+            // Schema 1 snapshots have no categories; derive them with the same rules.
+            if (inventory.categories == null || inventory.categories.Count == 0) SizeAnalysis.Rollup(inventory);
             return inventory;
         }
 
@@ -167,7 +114,8 @@ namespace CrazyGames.Reporting
                 snapshot.packedAssets.Add(new PackedSize
                 {
                     container = pack.shortPath, path = path, type = entry.type?.FullName ?? "Unknown",
-                    guid = entry.sourceAssetGUID.ToString(), localId = unchecked((long)entry.id), packedBytes = checked((long)entry.packedSize)
+                    guid = entry.sourceAssetGUID.ToString(), localId = unchecked((long)entry.id), packedBytes = checked((long)entry.packedSize),
+                    category = SizeAnalysis.CategoryForType(entry.type?.FullName)
                 });
                 if (!assets.TryGetValue(path, out var asset))
                     assets[path] = asset = new AssetSize { path = path, packedBytes = 0, inclusion = "packed", type = entry.type?.FullName ?? "Unknown" };
@@ -191,6 +139,8 @@ namespace CrazyGames.Reporting
                 Evaluate(snapshot, asset);
             }
             CaptureOutputs(report, snapshot, notes);
+            SizeAnalysis.Rollup(snapshot);
+            notes.Add("Categories: packed objects by type; outputs by file. downloadBytes counts .data, .wasm, .framework.js, .loader.js and StreamingAssets as stored on disk; per-asset-category download bytes are unknown because those assets share the compressed .data file.");
             snapshot.staleAtCapture = ChangedSinceBuild(snapshot).ToArray();
             snapshot.coverageNotes = notes.ToArray();
             // Keep immutable snapshots; atomically replace only after complete serialization succeeds.
@@ -359,8 +309,41 @@ namespace CrazyGames.Reporting
                 string lower = output.path.ToLowerInvariant();
                 output.compression = lower.EndsWith(".br") ? "brotli" : lower.EndsWith(".gz") ? "gzip" : lower.EndsWith(".unityweb") ? "unity-fallback-unknown-codec" : "none-or-unknown";
                 if (output.compression != "none-or-unknown") output.compressedDownloadBytes = output.fileBytes;
+                output.uncompressedBytes = output.compression == "none-or-unknown" ? output.fileBytes : DecompressedLength(output.path, output.compression);
                 s.outputs.Add(output);
             }
+        }
+
+        /// <summary>Decompressed length of a .gz or .br file, or -1 when the codec is unavailable or the file is unreadable.</summary>
+        internal static long DecompressedLength(string path, string compression)
+        {
+            try
+            {
+                if (!File.Exists(path)) return -1;
+                using (var file = File.OpenRead(path))
+                {
+                    Stream stream = null;
+                    if (compression == "gzip") stream = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
+                    else if (compression == "brotli")
+                    {
+                        // BrotliStream is not part of every Unity API profile; use it only when the runtime provides it.
+                        var type = Type.GetType("System.IO.Compression.BrotliStream, System.IO.Compression.Brotli")
+                            ?? Type.GetType("System.IO.Compression.BrotliStream, System.IO.Compression");
+                        if (type == null) return -1;
+                        stream = (Stream)Activator.CreateInstance(type, file, System.IO.Compression.CompressionMode.Decompress);
+                    }
+                    if (stream == null) return -1;
+                    using (stream)
+                    {
+                        var buffer = new byte[81920];
+                        long total = 0;
+                        int read;
+                        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) total += read;
+                        return total;
+                    }
+                }
+            }
+            catch (Exception) { return -1; }
         }
 
         internal static string ResolveSource(string path)

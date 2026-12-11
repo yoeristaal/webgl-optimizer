@@ -57,6 +57,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
             var name = profile.name;
             var snapshot = Path.Combine(Path.GetTempPath(), "WebGLOptimizer", Guid.NewGuid().ToString("N"));
             var log = output + ".headless.log";
+            var resultPath = output + ".wgo-result.json";
             // The temporary project is deleted after the build; retain reports in the original project.
             var inventory = Path.Combine(project, "BuildReports", "WebGLOptimizer", "headless", Guid.NewGuid().ToString("N"));
             var timeout = TimeSpan.FromMinutes(TimeoutMinutes);
@@ -92,10 +93,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                     using (var process = Process.Start(new ProcessStartInfo
                     {
                         FileName = executable,
-                        Arguments = "-batchmode -nographics -quit -projectPath " + Quote(snapshot)
-                            + " -activeBuildProfile " + Quote(profilePath)
-                            + " -webglOptimizerReportDirectory " + Quote(inventory)
-                            + " -build " + Quote(output) + " -logFile " + Quote(log),
+                        Arguments = CliArguments(snapshot, profilePath, output, inventory, resultPath, log),
                         WorkingDirectory = snapshot,
                         UseShellExecute = false,
                         CreateNoWindow = true
@@ -107,10 +105,16 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                     }
                 });
 
-                if (exitCode == 0)
-                    Debug.Log($"Headless build succeeded for {name}. Output: {output}. Log: {log}. Inventory: {inventory}");
+                // Unity itself exits with 1 when it cannot run the CLI (compile errors, licence); the result file tells them apart.
+                bool hasResult = File.Exists(resultPath);
+                if (exitCode == Reporting.WebGLOptimizerCli.ExitOk && hasResult)
+                    Debug.Log($"Headless build succeeded for {name}. Output: {output}. Result: {resultPath}. Log: {log}. Inventory: {inventory}");
+                else if (hasResult && exitCode == Reporting.WebGLOptimizerCli.ExitBudgetWarning)
+                    Debug.LogWarning($"Headless build for {name} succeeded with a size budget warning. Result: {resultPath}. Output: {output}");
+                else if (hasResult && exitCode == Reporting.WebGLOptimizerCli.ExitBudgetFailed)
+                    Debug.LogError($"Headless build for {name} succeeded but failed the size budget. Result: {resultPath}. Output: {output}");
                 else
-                    Debug.LogError($"Headless build failed for {name} (exit code {exitCode}). See {log}");
+                    Debug.LogError($"Headless build failed for {name} (exit code {exitCode}). See {log}" + (hasResult ? $" and {resultPath}" : ""));
             }
             catch (OperationCanceledException)
             {
@@ -142,6 +146,18 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                     Debug.LogWarning($"Could not remove headless build copy at {snapshot}: {exception.Message}");
                 }
             }
+        }
+
+        /// <summary>Command line for a batch-mode Unity running WebGLOptimizerCli; shared with CI usage.</summary>
+        internal static string CliArguments(string project, string profilePath, string output, string inventory, string result, string log)
+        {
+            // -activeBuildProfile switches the platform at startup, before the CLI method runs.
+            return "-batchmode -nographics -quit -projectPath " + Quote(project)
+                + " -activeBuildProfile " + Quote(profilePath)
+                + " -webglOptimizerReportDirectory " + Quote(inventory)
+                + " -executeMethod " + Reporting.WebGLOptimizerCli.MethodName
+                + " -wgoProfile " + Quote(profilePath) + " -wgoOutput " + Quote(output)
+                + " -wgoResult " + Quote(result) + " -logFile " + Quote(log);
         }
 
         /// <summary>Waits for Unity, killing its process tree on cancellation or timeout.</summary>

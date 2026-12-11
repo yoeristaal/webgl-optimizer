@@ -37,6 +37,7 @@ ExportedObj/
 !/Tests~/test_build_sizes.py
 !/Tests~/validate-compile.ps1
 !/Tests~/CaptureRecoveryChecks.cs
+!/Tests~/SizeAnalysisChecks.cs
 __pycache__/
 *.unityproj
 *.sln

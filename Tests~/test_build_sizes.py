@@ -156,5 +156,202 @@ class BuildSizeQueries(unittest.TestCase):
             self.assertTrue(json.loads(result.stdout)["result"]["stale"])
 
 
+def web_report(build_id="after", data=20000, wasm=10000, texture=4000, ended="2026-12-11T10:00:00.0000000Z", root="C:/out/game"):
+    """Schema 1 WebGL inventory as written by 2.11.x; schema 2 adds categories computed by the same rules."""
+    return dict(schemaVersion=1, buildId=build_id, platform="WebGL", profilePath="Assets/Profiles/LOL.asset",
+                packedAssetsAvailable=True, outputPath=root, buildEndedUtc=ended,
+                packedAssets=[dict(path="Assets/bg.png", type="UnityEngine.Texture2D", packedBytes=texture),
+                              dict(path="Assets/bg.png", type="UnityEngine.Sprite", packedBytes=100),
+                              dict(path="Assets/music.ogg", type="UnityEngine.AudioClip", packedBytes=3000),
+                              dict(path="Assets/Hero.fbx", type="UnityEngine.Mesh", packedBytes=700),
+                              dict(path="Assets/Hero.fbx", type="UnityEngine.AnimationClip", packedBytes=50),
+                              dict(path="Assets/Font.ttf", type="UnityEngine.Font", packedBytes=60),
+                              dict(path="<internal>", type="UnityEngine.Shader", packedBytes=80),
+                              dict(path="Assets/Player.cs", type="UnityEditor.MonoScript", packedBytes=5),
+                              dict(path="Assets/Level.asset", type="UnityEngine.MonoBehaviour", packedBytes=9)],
+                assets=[dict(path="Assets/bg.png", type="UnityEngine.Texture2D", packedBytes=texture + 100),
+                        dict(path="Assets/music.ogg", type="UnityEngine.AudioClip", packedBytes=3000),
+                        dict(path="Assets/Hero.fbx", type="UnityEngine.GameObject", packedBytes=750),
+                        dict(path="Assets/Resources/unused.png", type="UnityEngine.Texture2D", packedBytes=-1, inclusion="resources-candidate")],
+                outputs=[dict(path=root + "/Build/game.data.br", fileBytes=data, compression="brotli"),
+                         dict(path=root + "/Build/game.wasm.br", fileBytes=wasm, compression="brotli"),
+                         dict(path=root + "/Build/game.framework.js.br", fileBytes=500, compression="brotli"),
+                         dict(path=root + "/Build/game.loader.js", fileBytes=40, compression="none-or-unknown"),
+                         dict(path=root + "/Build/game.symbols.json.br", fileBytes=900, compression="brotli"),
+                         dict(path=root + "/StreamingAssets/intro.mp4", fileBytes=1000, compression="none-or-unknown"),
+                         dict(path=root + "/index.html", fileBytes=30, compression="none-or-unknown"),
+                         dict(path=root + "/TemplateData/style.css", fileBytes=20, compression="none-or-unknown")],
+                findings=[])
+
+
+class SizeRollupDiffBudget(unittest.TestCase):
+    def categories(self, report):
+        return {c["category"]: c for c in query.rollup(report)["categories"]}
+
+    def test_categories_follow_types_and_output_files(self):
+        self.assertEqual("textures", query.category_for_type("UnityEngine.Sprite"))
+        self.assertEqual("fonts", query.category_for_type("TMPro.TMP_FontAsset"))
+        self.assertEqual("code", query.category_for_type("UnityEditor.MonoScript"))
+        self.assertEqual("otherAssets", query.category_for_type("UnityEngine.MonoBehaviour"))
+        self.assertEqual("otherAssets", query.category_for_type(None))
+        self.assertEqual(("code", "core"), query.category_for_output("C:\\out\\game\\Build\\g.wasm.gz", "C:/out/game", True))
+        self.assertEqual(("data", "core"), query.category_for_output("C:/out/game/Build/g.data.unityweb", "C:/out/game", True))
+        self.assertEqual(("templateLoader", "core"), query.category_for_output("C:/out/game/Build/g.loader.js", "C:/out/game", True))
+        self.assertEqual(("code", "none"), query.category_for_output("C:/out/game/Build/g.symbols.json", "C:/out/game", True))
+        self.assertEqual(("streamingAssets", "streaming"), query.category_for_output("C:/out/game/StreamingAssets/a.bin", "C:/out/game", True))
+        self.assertEqual(("other", "none"), query.category_for_output("C:/elsewhere/a.bin", "C:/out/game", True))
+        self.assertEqual(("other", "none"), query.category_for_output("C:/out/game/game.exe", "C:/out/game", False))
+
+    def test_rollup_for_schema_1_report(self):
+        rolled = query.rollup(web_report())
+        self.assertEqual(20000 + 10000 + 500 + 40 + 1000, rolled["downloadBytes"])
+        self.assertFalse(rolled["downloadCompressed"])  # the loader is not compressed
+        c = self.categories(web_report())
+        self.assertEqual([n for n in query.CATEGORIES], [r["category"] for r in rolled["categories"]])
+        self.assertEqual(4100, c["textures"]["packedBytes"])
+        self.assertEqual(4100, c["textures"]["uncompressedBytes"])
+        self.assertEqual(-1, c["textures"]["downloadBytes"])  # inside .data: never apportioned
+        self.assertEqual(10500, c["code"]["downloadBytes"])  # symbols are not downloaded
+        self.assertEqual(-1, c["code"]["uncompressedBytes"])  # brotli length unknown in schema 1
+        self.assertEqual(3, c["code"]["outputFiles"])
+        self.assertEqual(1000, c["streamingAssets"]["uncompressedBytes"])
+        self.assertEqual(90, c["templateLoader"]["downloadBytes"])
+        self.assertEqual(20000, c["data"]["downloadBytes"])
+        for name, packed in (("audio", 3000), ("meshes", 700), ("animations", 50), ("fonts", 60), ("shaders", 80), ("otherAssets", 9)):
+            self.assertEqual(packed, c[name]["packedBytes"], name)
+        missing = web_report()
+        missing["packedAssetsAvailable"] = False
+        self.assertEqual(-1, self.categories(missing)["textures"]["uncompressedBytes"])
+        self.assertEqual(-1, self.categories(missing)["code"]["uncompressedBytes"])
+
+    def test_schema_2_report_uses_stored_rollup(self):
+        report = web_report()
+        report.update(schemaVersion=2, downloadBytes=123, downloadCompressed=True,
+                      categories=[dict(category=n, packedObjects=0, outputFiles=0, packedBytes=0, outputFileBytes=0, uncompressedBytes=0, downloadBytes=-1) for n in query.CATEGORIES])
+        self.assertEqual(123, query.summary(report)["downloadBytes"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text(json.dumps(report))
+            self.assertEqual(2, query.load(path)["schemaVersion"])
+            path.write_text(json.dumps(dict(report, schemaVersion=3)))
+            with self.assertRaises(ValueError):
+                query.load(path)
+
+    def test_non_web_build_has_unknown_download(self):
+        report = web_report()
+        report["platform"] = "StandaloneWindows64"
+        self.assertEqual(-1, query.rollup(report)["downloadBytes"])
+        result = query.budget(report, None, query.load_budget(None, None, ""))
+        self.assertEqual("pass", result["status"])
+        self.assertEqual("skipped", result["checks"][0]["status"])
+
+    def test_diff_categories_and_top_assets(self):
+        before = web_report("before", data=18000, wasm=10000, texture=4000)
+        after = web_report("after", data=20000, wasm=9000, texture=6000)
+        after["assets"].append(dict(path="Assets/new.wav", type="UnityEngine.AudioClip", packedBytes=500))
+        after["assets"] = [a for a in after["assets"] if a["path"] != "Assets/Hero.fbx"]
+        result = query.diff(before, after)
+        self.assertEqual(1000, result["downloadDeltaBytes"])
+        cats = {c["category"]: c for c in result["categories"]}
+        self.assertEqual(2000, cats["data"]["downloadDeltaBytes"])
+        self.assertEqual(-1000, cats["code"]["downloadDeltaBytes"])
+        self.assertEqual(2000, cats["textures"]["uncompressedDeltaBytes"])
+        self.assertIsNone(cats["textures"]["downloadDeltaBytes"])
+        self.assertIsNone(cats["code"]["uncompressedDeltaBytes"])
+        self.assertEqual(["Assets/bg.png", "Assets/new.wav"], [r["path"] for r in result["growers"]])
+        self.assertEqual("textures", result["growers"][0]["category"])
+        self.assertEqual("added", result["growers"][1]["change"])
+        self.assertEqual([("Assets/Hero.fbx", -750, "removed")], [(r["path"], r["deltaBytes"], r["change"]) for r in result["shrinkers"]])
+        self.assertEqual(1, len(query.diff(before, after, limit=1)["growers"]))
+        self.assertFalse(any(r["path"] == "Assets/Resources/unused.png" for r in result["growers"] + result["shrinkers"]))
+
+    def test_diff_rejects_incomparable_and_reports_missing_coverage(self):
+        before, after = web_report("before"), web_report("after")
+        for key, value in (("platform", "Android"), ("profilePath", "Assets/Profiles/Poki.asset")):
+            changed = copy.deepcopy(after)
+            changed[key] = value
+            with self.assertRaises(ValueError):
+                query.diff(before, changed)
+        after["packedAssetsAvailable"] = False
+        result = query.diff(before, after)
+        self.assertIsNone(result["growers"])
+        self.assertIn("coverage", result["assetDeltaError"])
+        self.assertEqual(0, result["downloadDeltaBytes"])
+
+    def test_budget_settings_resolution_and_validation(self):
+        defaults = query.load_budget(None, None, "Assets/Profiles/LOL.asset")
+        self.assertEqual((31457280, 0.9, None, False, "default"), (defaults["maxDownloadBytes"], defaults["warnAtFraction"],
+                         defaults["maxGrowthBytes"], defaults["failOnWarning"], defaults["profileKey"]))
+        data = {"profiles": {"*": {"maxDownloadBytes": 1000, "maxGrowthBytes": 50}, "Assets/Profiles/LOL.asset": {"maxGrowthBytes": None, "failOnWarning": True}}}
+        settings = query.load_budget(data, "budget.json", "Assets/Profiles/LOL.asset")
+        self.assertEqual((1000, None, True, "Assets/Profiles/LOL.asset"), (settings["maxDownloadBytes"], settings["maxGrowthBytes"], settings["failOnWarning"], settings["profileKey"]))
+        self.assertEqual("*", query.load_budget(data, "budget.json", "Assets/Other.asset")["profileKey"])
+        for bad in ({}, {"profiles": []}, {"profiles": {"*": {"maxDownloadBytes": -1}}}, {"profiles": {"*": {"maxDownloadBytes": 1.5}}},
+                    {"profiles": {"*": {"warnAtFraction": 0}}}, {"profiles": {"*": {"failOnWarning": 1}}}, {"profiles": {"*": {"maxDownloadByte": 5}}}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                query.load_budget(bad, "budget.json", "")
+
+    def test_budget_checks_and_exit_codes(self):
+        report = web_report()  # 31540 download bytes
+        settings = lambda **kw: dict(query.load_budget(None, None, ""), **kw)
+        self.assertEqual("pass", query.budget(report, None, settings(maxDownloadBytes=40000))["status"])
+        warn = query.budget(report, None, settings(maxDownloadBytes=35000))
+        self.assertEqual(("warn", 31540, 35000, 31500), tuple(warn["checks"][0][k] for k in ("status", "measured", "limit", "warnAt")))
+        self.assertEqual(query.EXIT_OK, query.budget_exit_code(warn))
+        self.assertEqual(query.EXIT_BUDGET_WARNING, query.budget_exit_code(query.budget(report, None, settings(maxDownloadBytes=35000, failOnWarning=True))))
+        fail = query.budget(report, None, settings(maxDownloadBytes=31539))
+        self.assertEqual("fail", fail["status"])
+        self.assertEqual(query.EXIT_BUDGET_FAILED, query.budget_exit_code(fail))
+        self.assertEqual("warn", query.budget(report, None, settings(maxDownloadBytes=31540, warnAtFraction=1.0))["checks"][0]["status"])  # equal is within the limit
+        growth = settings(maxDownloadBytes=None, maxGrowthBytes=500)
+        self.assertEqual("skipped", query.budget(report, None, growth)["checks"][0]["status"])
+        comparison = query.diff(web_report("before", data=19000), report)
+        result = query.budget(report, comparison, growth)
+        self.assertEqual(("fail", 1000), (result["checks"][0]["status"], result["checks"][0]["measured"]))
+        broken = web_report()
+        broken["outputs"][0]["fileBytes"] = -1
+        self.assertEqual("fail", query.budget(broken, None, settings())["checks"][0]["status"])
+
+    def run_cli(self, *args):
+        result = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
+        return result.returncode, (json.loads(result.stdout) if result.stdout else json.loads(result.stderr))
+
+    def test_cli_summary_diff_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            older = root / "aaa-100.json"
+            older.write_text(json.dumps(web_report("aaa", data=10000, ended="2026-12-10T10:00:00.1234567Z")))
+            other = root / "zzz-150.json"
+            other.write_text(json.dumps(dict(web_report("zzz", ended="2026-12-10T11:00:00Z"), profilePath="Assets/Profiles/Poki.asset")))
+            latest = root / "latest-success.json"
+            latest.write_text(json.dumps(web_report("bbb")))
+            (root / "bbb-200.json").write_text(latest.read_text())
+            code, out = self.run_cli("--report", latest, "summary")
+            self.assertEqual(0, code)
+            self.assertEqual(31540, out["result"]["downloadBytes"])
+            code, out = self.run_cli("--report", latest, "diff")
+            self.assertEqual(0, code)
+            self.assertEqual(str(older), out["result"]["baselinePath"])  # Poki snapshot is not comparable
+            self.assertEqual(10000, out["result"]["downloadDeltaBytes"])
+            self.assertEqual(0, self.run_cli("--report", latest, "budget")[0])  # 31540 bytes is far below 30 MiB
+            budget = root / "budget.json"
+            budget.write_text(json.dumps({"profiles": {"*": {"maxDownloadBytes": 31000}}}))
+            code, out = self.run_cli("--report", latest, "budget", "--budget", budget)
+            self.assertEqual(1, code)
+            self.assertEqual("fail", out["result"]["status"])
+            budget.write_text(json.dumps({"profiles": {"*": {"maxDownloadBytes": 32000, "failOnWarning": True}}}))
+            self.assertEqual(3, self.run_cli("--report", latest, "budget", "--budget", budget)[0])
+            budget.write_text(json.dumps({"profiles": {"*": {"maxDownloadBytes": 40000, "maxGrowthBytes": 5000}}}))
+            code, out = self.run_cli("--report", latest, "budget", "--budget", budget)
+            self.assertEqual((1, "maxGrowthBytes"), (code, out["result"]["checks"][1]["name"]))
+            self.assertEqual(0, self.run_cli("--report", latest, "budget", "--budget", budget, "--before", latest)[0])
+            budget.write_text("{not json")
+            code, out = self.run_cli("--report", latest, "budget", "--budget", budget)
+            self.assertEqual(2, code)
+            self.assertIn("error", out)
+            self.assertEqual(2, self.run_cli("--report", latest, "diff", "--before", other)[0])
+            self.assertEqual(2, self.run_cli("--report", older, "diff")[0])  # nothing earlier
+
+
 if __name__ == "__main__":
     unittest.main()

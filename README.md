@@ -1,15 +1,10 @@
-⚠️ This project is no longer maintained. We are moving towards a [custom Unity build script](https://docs.crazygames.com/resources/unity-custom-build/) that will automatically apply the best settings that were suggested by the optimizer, in addition to the other export tips from our [documentation](https://docs.crazygames.com/resources/optimization-tips/). The custom build tool also includes a better assets analyzer, offering more tips and one-click quick fix buttons.
-
 # Unity WebGL Optimizer
 
 The purpose of this package is to help you optimize your game by reducing the build size and increasing the performance. At the moment, it is targeted at WebGL games.
 
-If you are using our CrazySDK, this package will come integrated with it.
+This is a maintained fork of CrazyGames' original WebGL Optimizer (which CrazyGames no longer maintains), adapted for Unity 6.3.
 
-Minimum required versions:
-
-- C# 6.0
-- Unity 2019
+Minimum required version: Unity 6000.3.
 
 Once you have imported the package from GitHub, or our SDK which also contains this tool, it will be accessible in the `Tools > WebGL Optimizer` menu option.
 
@@ -76,7 +71,7 @@ The audio clip optimizations tool works very similar to the texture optimization
 
 ## Build profiles
 
-Each row in **Build Profiles** has a **Headless build** button. Choose the build output path, including the platform extension where required (such as `.exe`, `.app`, or `.apk`); for WebGL, choose the output directory name. Unity starts a separate process with `-batchmode -nographics`, using that row's profile without switching the open Editor's active profile or launching the player.
+Each row in **Build Profiles** has a **Headless build** button. Choose the build output path, including the platform extension where required (such as `.exe`, `.app`, or `.apk`); for WebGL, choose the output directory name. Unity starts a separate process with `-batchmode -nographics`, using that row's profile without switching the open Editor's active profile or launching the player. The process runs the same [command-line entry point](#command-line-and-ci) as CI, so the build uses `DetailedBuildReport`, and a result JSON with the size breakdown and the 30 MiB download budget check is saved at `<output>.wgo-result.json`. A build over the budget is reported as an error in the Console, but its output is kept.
 
 The builder saves assets and offers to save modified scenes, then copies `Assets`, `Packages`, and `ProjectSettings` into a temporary project. It imports assets from scratch, so allow extra time and disk space. Local package references resolve to their original locations. Custom build scripts that need other files from the project root must arrange those files separately; symbolic links in the copied directories are rejected.
 
@@ -95,4 +90,14 @@ Similar to the texture optimizer, you can toggle the "Include files from Package
 We can also help your game become popular on the web. You can submit your game on CrazyGames [here](https://developer.crazygames.com/).
 ## Persistent build size queries
 
-WebGL Optimizer 2.11 exports versioned JSON inventories and optimization findings after builds. Query largest files, review candidates, report freshness and before/after deltas from Python or the Editor API without switching tabs. See [build size reporting and integration](BUILD-SIZE-REPORTS.md).
+WebGL Optimizer exports versioned JSON inventories and optimization findings after builds. Query largest files, review candidates, report freshness and before/after deltas from Python or the Editor API without switching tabs. Since 2.12 each inventory also has a size breakdown by category (code, data, textures, audio, meshes, fonts, shaders, animations, other assets, StreamingAssets, template/loader) and the total download size. See [build size reporting and integration](BUILD-SIZE-REPORTS.md).
+
+## Command line and CI
+
+One call builds a profile, captures the size inventory, compares it with the previous build and checks a size budget (by default LOL's 30 MiB download limit):
+
+```powershell
+Unity.exe -batchmode -nographics -quit -projectPath C:/Projects/MyGame -activeBuildProfile "Assets/Settings/Build Profiles/LOL.asset" -executeMethod CrazyGames.Reporting.WebGLOptimizerCli.Run -wgoProfile "Assets/Settings/Build Profiles/LOL.asset" -wgoOutput Builds/LOL -wgoBudget wgo-budget.json -wgoResult Builds/LOL.wgo-result.json -logFile Builds/LOL.log
+```
+
+Exit codes: `0` ok, `1` over budget or grew too much, `2` build or tool error, `3` budget warning when the budget sets `failOnWarning`. To gate on an existing report without Unity, use `python Tools~/build_sizes.py --report <report.json> budget --budget wgo-budget.json`. Options, the result JSON, the budget file and CI examples are in [build size reporting and integration](BUILD-SIZE-REPORTS.md#command-line-and-ci).

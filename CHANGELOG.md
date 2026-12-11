@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.12.0] - 2026-12-11
+
+### Added
+- Headless CLI for CI: `-executeMethod CrazyGames.Reporting.WebGLOptimizerCli.Run` builds a build profile with `DetailedBuildReport` (or analyzes the latest build with `-wgoSkipBuild`), captures the inventory, compares it with the previous comparable build and checks a size budget. It writes a result JSON and exits 0 (ok), 1 (budget failed), 2 (build or tool error) or 3 (budget warning with `failOnWarning`).
+- Inventory schema 2: every output file, packed object and asset gets a category (code, data, textures, audio, meshes, fonts, shaders, animations, other assets, StreamingAssets, template/loader, other), with a per-category rollup of packed, uncompressed and download bytes, and the total download size of the Web build (`.data`, `.wasm`, `.framework.js`, loader and StreamingAssets). Unknown stays -1; per-asset download shares are never estimated.
+- Build diff: per-category deltas and the top 20 growing and shrinking assets against a baseline, using the existing delta rules (incomparable builds rejected, unknown deltas null).
+- Size budget file keyed by build profile path or `*`, defaulting to LOL's 30 MiB download limit, with `maxDownloadBytes`, `warnAtFraction`, `maxGrowthBytes` and `failOnWarning`; each check reports pass, warn, fail or skipped with the measured value and limit.
+- `Tools~/build_sizes.py` reads schema 1 and 2 and adds `summary`, `diff` and `budget` commands, so CI can gate on an existing report without Unity.
+- Documentation for the CLI, result JSON, budget file and CI examples; Python tests and standalone C# checks for categories, rollup, diff and budget.
+
+### Changed
+- The Build Profiles **Headless build** button runs the same CLI, so headless builds use `DetailedBuildReport` and save `<output>.wgo-result.json` with the size breakdown and the default budget check.
+- README: replace the inherited CrazyGames "no longer maintained" banner with a note that this is a maintained fork, and state the Unity 6000.3 requirement.
+
 ## [2.11.5] - 2026-12-11
 
 ### Fixed

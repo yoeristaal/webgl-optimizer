@@ -22,6 +22,14 @@ try {
     [System.IO.File]::WriteAllText($checksProject, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems><NuGetAudit>false</NuGetAudit></PropertyGroup><ItemGroup><Compile Include="' + $recoverySource + '"/><Compile Include="' + $recoveryTests + '"/></ItemGroup></Project>')
     dotnet run --project $checksProject --verbosity quiet
     if ($LASTEXITCODE -ne 0) { throw 'Capture recovery regression checks failed.' }
+    $analysis = Join-Path $temporary 'Analysis'
+    New-Item -ItemType Directory -Path $analysis | Out-Null
+    $analysisSources = @('Editor/Reporting/SizeInventoryModel.cs', 'Editor/Reporting/SizeAnalysis.cs') | ForEach-Object { '<Compile Include="' + [System.Security.SecurityElement]::Escape((Join-Path $repository $_)) + '"/>' }
+    $analysisTests = [System.Security.SecurityElement]::Escape((Join-Path $PSScriptRoot 'SizeAnalysisChecks.cs'))
+    $analysisProject = Join-Path $analysis 'Analysis.csproj'
+    [System.IO.File]::WriteAllText($analysisProject, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems><NuGetAudit>false</NuGetAudit></PropertyGroup><ItemGroup>' + ($analysisSources -join '') + '<Compile Include="' + $analysisTests + '"/></ItemGroup></Project>')
+    dotnet run --project $analysisProject --verbosity quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Size analysis regression checks failed.' }
 } finally {
     $resolved = [System.IO.Path]::GetFullPath($temporary)
     $testRoot = [System.IO.Path]::GetFullPath($PSScriptRoot) + [System.IO.Path]::DirectorySeparatorChar
