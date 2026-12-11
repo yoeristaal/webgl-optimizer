@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.11.5] - 2026-12-11
+
+### Fixed
+- Headless profile builds no longer wait forever: the batch-mode Unity process is stopped after a configurable timeout (default 60 minutes, set in the Build Profiles tab), and the running row shows **Cancel build**, which kills the process tree. Script reloads are always unlocked and the running state cleared after a timeout, cancel or error.
+- `Tools~/build_sizes.py` parses C# `ToString("O")` timestamps (7 fractional digits, trailing `Z`) on Python 3.9 and 3.10, so `status` works there again. Adds regression tests with C#-style stamps.
+- An unreadable, newer-schema or undated `latest-success.json` no longer blocks every later capture. It is renamed to `latest-success.json.corrupt` with a warning, and capture continues without a previous snapshot.
+
 ## [2.11.4] - 2026-12-09
 
 ### Documentation

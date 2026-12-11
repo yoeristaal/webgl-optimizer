@@ -124,16 +124,16 @@ namespace CrazyGames.Reporting
             if (report == null) throw new InvalidOperationException("No Unity BuildReport exists. Build the player first.");
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException("Latest build did not succeed; the last successful inventory is preserved.");
-            if (File.Exists(LatestPath))
+            var previous = ReadPreviousOrQuarantine(out var previousEnded);
+            if (previous != null)
             {
-                var previous = Read();
                 if (previous.buildId == report.summary.guid.ToString())
                 {
                     if (BuildSizeInventoryCallback.Complete(report))
                         WriteAttempt("Succeeded", previous.buildId, "Existing successful inventory preserved.");
                     return LatestPath;
                 }
-                if (DateTime.Parse(previous.buildEndedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind) > report.summary.buildEndedAt.ToUniversalTime())
+                if (previousEnded > report.summary.buildEndedAt.ToUniversalTime())
                     throw new InvalidOperationException("An older build cannot replace the last successful inventory.");
             }
             // Capture an older report only as historical evidence: current importer settings may have changed.
@@ -201,6 +201,42 @@ namespace CrazyGames.Reporting
             WriteAttempt("Succeeded", snapshot.buildId, "");
             BuildSizeInventoryCallback.Complete(report);
             return LatestPath;
+        }
+
+        /// <summary>
+        /// Reads latest-success.json for the replacement checks. An unreadable, newer-schema or undated snapshot must not
+        /// block every later capture: it is renamed to .corrupt, a warning is logged, and capture continues without it.
+        /// </summary>
+        private static SizeInventory ReadPreviousOrQuarantine(out DateTime endedUtc)
+        {
+            endedUtc = DateTime.MinValue;
+            if (!File.Exists(LatestPath)) return null;
+            string problem;
+            try
+            {
+                var previous = Read();
+                if (!string.IsNullOrEmpty(previous.buildId) && !string.IsNullOrEmpty(previous.buildEndedUtc)
+                    && DateTime.TryParse(previous.buildEndedUtc, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var ended))
+                {
+                    endedUtc = ended.ToUniversalTime();
+                    return previous;
+                }
+                problem = "missing buildId or buildEndedUtc";
+            }
+            catch (Exception ex) { problem = ex.Message; }
+            string quarantine = LatestPath + ".corrupt";
+            try
+            {
+                if (File.Exists(quarantine)) quarantine = LatestPath + "." + DateTime.UtcNow.Ticks + ".corrupt";
+                File.Move(LatestPath, quarantine);
+                Debug.LogWarning($"WebGL Optimizer inventory: the previous latest-success.json could not be used ({problem}). It was renamed to {quarantine}; capturing without a previous snapshot.");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"WebGL Optimizer inventory: the previous latest-success.json could not be used ({problem}) or renamed ({ex.Message}); it will be replaced.");
+            }
+            return null;
         }
 
         private static void Inspect(AssetSize asset, string platform, bool importedForTarget)

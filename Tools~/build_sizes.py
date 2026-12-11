@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 METRICS = ("packedBytes", "sourceBytes", "importedBytes", "compressedDownloadBytes", "fileBytes", "estimatedRgbaBaseBytes")
@@ -65,8 +66,20 @@ def delta(before, after, scope="assets", metric="packedBytes"):
     return sorted(rows, key=lambda r: (r["deltaBytes"] is None, -(abs(r["deltaBytes"] or 0)), r["path"]))
 
 
+_FRACTION = re.compile(r"\.(\d+)")
+
+
 def _time(value):
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    """Parse ISO 8601 stamps from C# ToString("O") (7 fractional digits) and Python.
+
+    datetime.fromisoformat accepts only 3 or 6 fractional digits before Python 3.11,
+    so the fraction is normalized to microseconds first.
+    """
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    text = _FRACTION.sub(lambda m: "." + (m.group(1) + "000000")[:6], text, count=1)
+    return datetime.fromisoformat(text).timestamp()
 
 
 def status(report, report_path):

@@ -80,7 +80,7 @@ Each row in **Build Profiles** has a **Headless build** button. Choose the build
 
 The builder saves assets and offers to save modified scenes, then copies `Assets`, `Packages`, and `ProjectSettings` into a temporary project. It imports assets from scratch, so allow extra time and disk space. Local package references resolve to their original locations. Custom build scripts that need other files from the project root must arrange those files separately; symbolic links in the copied directories are rejected.
 
-One headless build runs at a time. Script assembly reloads in the open Editor are deferred until it finishes. Keep the Editor open to receive completion or failure messages in the Console. The build log is saved at `<output>.headless.log`, and the temporary project is removed after the process exits. The same Unity installation must have the target platform's build support and a valid license for batch builds.
+One headless build runs at a time. While it runs, its row shows **Cancel build**, which stops the batch-mode Unity process and the tools it started. The build is also stopped after **Headless build timeout (minutes)** (default 60, stored per user). Script assembly reloads in the open Editor are deferred until it finishes, is cancelled or times out. Keep the Editor open to receive completion or failure messages in the Console. The build log is saved at `<output>.headless.log`, and the temporary project is removed after the process exits. The same Unity installation must have the target platform's build support and a valid license for batch builds.
 
 ## Build logs analyzer
 

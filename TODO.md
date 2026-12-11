@@ -5,9 +5,11 @@ Focus: OptimizationBatch, ImporterOptimization, AnalysisJob, ActivePlatform, Hea
 
 ## High
 
-- [ ] Headless build can hang forever and lock script reloads: `HeadlessProfileBuild.cs:82` calls `process.WaitForExit()` with no timeout and no cancel. Meanwhile `LockReloadAssemblies()` stays held. If the batch-mode Unity stalls (licence prompt, import hang, crash dialog), `IsRunning` never clears and the main editor can't recompile until restart. Add a timeout, a Cancel button that kills the process, and unlock on cancel.
-- [ ] `Tools~/build_sizes.py status` breaks on Python 3.9/3.10 even though the docstring promises 3.9+. C# writes timestamps with `ToString("O")` (7 fractional digits), and `datetime.fromisoformat` only accepts 7 digits from Python 3.11. Tests don't catch it because they generate timestamps with Python's 6-digit `isoformat()`. Either require 3.11+ or trim the fraction to 6 digits in `_time()`. Add a test fixture with a C#-style stamp.
-- [ ] A corrupt or newer-schema `latest-success.json` blocks every future capture. `Capture()` calls `Read()`, which throws, and `Flush` turns that into CaptureFailed every build. Treat an unreadable previous snapshot as absent: log it, rename it to `.corrupt`, and continue. Same for a null `buildEndedUtc` (`DateTime.Parse` at line 136).
+Fixed in 2.11.5.
+
+- [x] Headless build can hang forever and lock script reloads: `HeadlessProfileBuild.cs:82` calls `process.WaitForExit()` with no timeout and no cancel. Meanwhile `LockReloadAssemblies()` stays held. If the batch-mode Unity stalls (licence prompt, import hang, crash dialog), `IsRunning` never clears and the main editor can't recompile until restart. Add a timeout, a Cancel button that kills the process, and unlock on cancel.
+- [x] `Tools~/build_sizes.py status` breaks on Python 3.9/3.10 even though the docstring promises 3.9+. C# writes timestamps with `ToString("O")` (7 fractional digits), and `datetime.fromisoformat` only accepts 7 digits from Python 3.11. Tests don't catch it because they generate timestamps with Python's 6-digit `isoformat()`. Either require 3.11+ or trim the fraction to 6 digits in `_time()`. Add a test fixture with a C#-style stamp.
+- [x] A corrupt or newer-schema `latest-success.json` blocks every future capture. `Capture()` calls `Read()`, which throws, and `Flush` turns that into CaptureFailed every build. Treat an unreadable previous snapshot as absent: log it, rename it to `.corrupt`, and continue. Same for a null `buildEndedUtc` (`DateTime.Parse` at line 136).
 
 ## Medium
 

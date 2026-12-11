@@ -50,7 +50,7 @@ BuildReports/WebGLOptimizer/
   pending-capture.json          # durable identity of the build awaiting capture; removed on completion
 ```
 
-Paths are exposed by `ReportDirectory` and `LatestPath`. Use `-webglOptimizerReportDirectory <absolute-directory>` to override the directory in batch mode. Store reports outside Assets and outside the build output directory. They contain local paths and asset names; share them deliberately. History is retained until the caller removes it.
+Paths are exposed by `ReportDirectory` and `LatestPath`. Use `-webglOptimizerReportDirectory <absolute-directory>` to override the directory in batch mode. Store reports outside Assets and outside the build output directory. They contain local paths and asset names; share them deliberately. History is retained until the caller removes it. If `latest-success.json` cannot be read (corrupt, a newer schema, or no `buildEndedUtc`), the next capture renames it to `latest-success.json.corrupt`, logs a warning and continues as if there were no previous snapshot.
 
 The package's headless profile button stores reports in `BuildReports/WebGLOptimizer/headless/<runId>/` in the original project, surviving temporary-project deletion. Query these using `--report`. Their source/settings paths refer to the deleted temporary project, so freshness checks flag unavailable source coverage; captured build sizes remain usable. These runs do not replace the main Editor's latest report.
 

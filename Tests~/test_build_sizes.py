@@ -108,6 +108,32 @@ class BuildSizeQueries(unittest.TestCase):
             self.assertTrue(any("Output missing" in r for r in reasons))
             self.assertEqual(before, snapshot.read_bytes())
 
+    def test_csharp_round_trip_stamps_parse_on_python_39_and_later(self):
+        # C# DateTime.ToString("O") writes 7 fractional digits and a trailing Z.
+        expected = datetime(2026, 12, 8, 10, 11, 12, 123456, timezone.utc).timestamp()
+        self.assertEqual(expected, query._time("2026-12-08T10:11:12.1234567Z"))
+        self.assertEqual(expected, query._time("2026-12-08T10:11:12.123456+00:00"))
+        self.assertEqual(datetime(2026, 12, 8, 10, 11, 12, 500000, timezone.utc).timestamp(), query._time("2026-12-08T11:11:12.5+01:00"))
+        self.assertEqual(datetime(2026, 12, 8, 10, 11, 12, tzinfo=timezone.utc).timestamp(), query._time("2026-12-08T10:11:12Z"))
+
+    def test_status_reads_csharp_snapshot_stamps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "game.wasm.br"
+            output.write_bytes(b"wasm")
+            # Format like C#: whole seconds plus a 7-digit fraction, then Z.
+            moment = datetime.fromtimestamp(output.stat().st_mtime, timezone.utc)
+            csharp = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.") + "%06d0Z" % d.microsecond
+            report = dict(schemaVersion=1, buildId="cs", projectPath=str(root), platform="WebGL", profilePath="", coverageNotes=[],
+                          packedAssetsAvailable=True, settingsFingerprint="", buildEndedUtc=csharp(moment), assets=[],
+                          outputs=[dict(path=str(output), fileBytes=4, lastWriteUtc=csharp(moment))])
+            snapshot = root / "latest-success.json"
+            snapshot.write_text(json.dumps(report))
+            reasons = query.status(report, snapshot)["reasons"]
+            self.assertFalse(any("Output missing" in r for r in reasons), reasons)
+            result = subprocess.run([sys.executable, str(SCRIPT), "--report", str(snapshot), "status"], capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def test_cli_json_and_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
