@@ -83,6 +83,21 @@ The build logs analyzer parses the Editor.log file to extract the list of files 
 
 Similar to the texture optimizer, you can toggle the "Include files from Packages" options to also display textures from the installed packages, for example from Package Manager.
 
+The **Unoptimized** column marks rows whose current import settings for the active platform leave a known size win, with a warning icon and short labels; hover for the reasons and fixes:
+
+| Label | Rule |
+| --- | --- |
+| Uncompressed texture | Compression is set to None, or the imported format is uncompressed (RGBA32, RGB24…). |
+| No Crunch | The texture uses a compressed format that supports Crunch (DXT/ETC), but Crunch is off. Same rule as the Textures tab fix. |
+| NPOT, not a multiple of 4 | A non-power-of-two texture that Unity does not rescale (sprites, UI, or Non-Power of 2 = None) has a side that is not a multiple of 4, so DXT/ETC block compression and Crunch cannot be used and it can be stored uncompressed. |
+| NPOT scaled up | Non-Power of 2 scaling (ToLarger, or ToNearest rounding up) makes the imported texture at least 1.5× the source pixels, e.g. 1025×1025 → 2048×2048. |
+| Over 2048 px | The imported (or estimated) size exceeds 2048 pixels on one side. |
+| PCM audio | The effective audio format is PCM. |
+| Vorbis quality > 70% | Vorbis quality is above 70%. Same rule as the Audio tab fix. |
+| Mesh compression off | A model file is imported with mesh compression off. Same rule as the Models tab fix. |
+
+Read/Write, mipmaps, alpha, NPOT sizes that compress fine and large assets alone are review notes, not unoptimized. Turn on **Only unoptimized** to filter the table, and use **Copy unoptimized list** to copy every flagged row (bytes, path, labels, reasons; largest first) as tab-separated text. The post-build inventory flags assets with the same rules; see `unoptimized` in [build size reporting](BUILD-SIZE-REPORTS.md).
+
 ![Texture optimizations](Docs/build-logs.png?raw=true "Build logs")
 
 ## CrazyGames

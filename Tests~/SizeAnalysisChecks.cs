@@ -54,6 +54,70 @@ internal static class SizeAnalysisChecks
 
     private static CategorySize Category(SizeInventory s, string name) => s.categories.First(c => c.category == name);
 
+    private static string[] Codes(AssetSize asset) => SizeAnalysis.UnoptimizedIssues(asset).Select(i => i.code).ToArray();
+
+    private static AssetSize Texture(int w, int h, string compression = "Compressed", string npot = "None", string type = "Default",
+        int maxSize = 2048, bool crunchEligible = false, int importedW = 0, int importedH = 0, string actual = "Unknown") =>
+        new AssetSize
+        {
+            path = "Assets/t.png", texture = new TextureSizeSettings
+            {
+                sourceWidth = w, sourceHeight = h, compression = compression, npotScale = npot, textureType = type, maxSize = maxSize,
+                crunchEligible = crunchEligible, importedWidth = importedW, importedHeight = importedH, actualFormat = actual, spriteMode = "None"
+            }
+        };
+
+    private static void UnoptimizedChecks()
+    {
+        Check(Codes(Texture(1024, 1024)).Length == 0, "compressed POT texture is optimized");
+        Check(Codes(Texture(1024, 1024, crunchEligible: true)).SequenceEqual(new[] { "texture-no-crunch" }), "crunch eligible");
+        Check(Codes(Texture(512, 512, "Uncompressed")).SequenceEqual(new[] { "texture-uncompressed" }), "uncompressed setting");
+        Check(Codes(Texture(512, 512, importedW: 512, importedH: 512, actual: "RGBA32")).SequenceEqual(new[] { "texture-uncompressed" }), "uncompressed actual format");
+        // NPOT sprite: Unity does not scale it, so a side that is not a multiple of 4 blocks DXT/ETC compression.
+        Check(Codes(Texture(1001, 600, type: "Sprite")).SequenceEqual(new[] { "texture-npot-uncompressed" }), "npot not multiple of 4");
+        Check(Codes(Texture(1000, 600, type: "Sprite")).Length == 0, "npot multiple of 4 is fine");
+        Check(Codes(Texture(1001, 600, type: "Sprite", importedW: 1001, importedH: 600, actual: "DXT5")).Length == 0, "imported compressed wins");
+        Check(Codes(Texture(1001, 600, "Uncompressed", type: "Sprite")).SequenceEqual(new[] { "texture-uncompressed" }), "no double flag for uncompressed setting");
+        // ToLarger scales 1025 up to 2048 (about 4x the pixels); ToNearest scales 1500 down to 1024.
+        var upscaled = SizeAnalysis.UnoptimizedIssues(Texture(1025, 1025, npot: "ToLarger"));
+        Check(upscaled.Select(i => i.code).SequenceEqual(new[] { "texture-npot-upscaled" }) && upscaled[0].reason.Contains("2048x2048"), "npot upscaled");
+        Check(Codes(Texture(1500, 1500, npot: "ToNearest")).Length == 0, "nearest scales down");
+        Check(Codes(Texture(1025, 1025, npot: "ToLarger", type: "Sprite")).SequenceEqual(new[] { "texture-npot-uncompressed" }), "sprites are not npot-scaled");
+        Check(Codes(Texture(1025, 1025, npot: "ToLarger", maxSize: 1024)).Length == 0, "max size clamps the upscale");
+        Check(Codes(Texture(4096, 4096, maxSize: 4096)).SequenceEqual(new[] { "texture-dimensions" }), "estimated over 2048");
+        Check(Codes(Texture(4096, 4096, maxSize: 2048)).Length == 0, "max size 2048 clamps");
+        Check(SizeAnalysis.EffectiveTextureSize(Texture(3000, 1500, maxSize: 1024).texture, out bool estimated, out _) == (1024, 512) && estimated, "aspect kept under max size");
+
+        AssetSize Audio(string compression, float quality) => new AssetSize { path = "Assets/a.ogg", audio = new AudioSizeSettings { compression = compression, quality = quality } };
+        Check(Codes(Audio("PCM", 1f)).SequenceEqual(new[] { "audio-pcm" }), "pcm");
+        Check(Codes(Audio("Vorbis", 1f)).SequenceEqual(new[] { "audio-quality-high" }), "vorbis 100%");
+        Check(Codes(Audio("Vorbis", 0.7f)).Length == 0, "vorbis 70% is fine");
+        Check(Codes(new AssetSize { path = "Assets/m.fbx", model = new ModelSizeSettings { meshCompression = "Off" } }).SequenceEqual(new[] { "model-compression-off" }), "mesh compression off");
+        Check(Codes(new AssetSize { path = "Assets/m.fbx", model = new ModelSizeSettings { meshCompression = "Low" } }).Length == 0, "mesh compression low");
+        var flagged = new AssetSize { path = "Assets/t.png", texture = Texture(1001, 600, type: "Sprite", crunchEligible: true).texture };
+        SizeAnalysis.MarkUnoptimized(flagged, SizeAnalysis.UnoptimizedIssues(flagged));
+        Check(flagged.unoptimized && flagged.unoptimizedCodes.SequenceEqual(new[] { "texture-no-crunch", "texture-npot-uncompressed" }), "asset flag");
+
+        // Mirrors unoptimized_report() in test_build_sizes.py.
+        var s = new SizeInventory { schemaVersion = 2, platform = "WebGL", packedAssetsAvailable = true, outputPath = "C:/out" };
+        s.assets.Add(new AssetSize { path = "Assets/bg.png", type = "UnityEngine.Texture2D", category = "textures", packedBytes = 4000, sourceBytes = 900 });
+        s.assets.Add(new AssetSize { path = "Assets/icon.png", type = "UnityEngine.Texture2D", category = "textures", packedBytes = 600 });
+        s.assets.Add(new AssetSize { path = "Assets/music.ogg", type = "UnityEngine.AudioClip", category = "audio", packedBytes = 3000 });
+        s.assets.Add(new AssetSize { path = "Assets/Resources/odd.png", type = "UnityEngine.Texture2D", packedBytes = -1, inclusion = "resources-candidate" });
+        s.assets.Add(new AssetSize { path = "Assets/ok.png", type = "UnityEngine.Texture2D", category = "textures", packedBytes = 9000 });
+        void Finding(string path, string code, string severity = "warning") =>
+            s.findings.Add(new SizeFinding { path = path, code = code, severity = severity, reason = code + " reason", recommendation = code + " fix" });
+        Finding("Assets/bg.png", "texture-no-crunch"); Finding("Assets/bg.png", "texture-npot-uncompressed"); Finding("Assets/bg.png", "texture-npot", "info");
+        Finding("Assets/icon.png", "texture-uncompressed"); Finding("Assets/music.ogg", "audio-quality-high");
+        Finding("Assets/Resources/odd.png", "texture-npot-upscaled"); Finding("Assets/ok.png", "texture-readable"); Finding("Assets/ok.png", "large-packed-asset");
+        var rows = SizeAnalysis.Unoptimized(s);
+        Check(rows.Select(r => (string)r["path"]).SequenceEqual(new[] { "Assets/bg.png", "Assets/music.ogg", "Assets/icon.png", "Assets/Resources/odd.png" }), "unoptimized order");
+        Check((string)rows[3]["category"] == "textures", "category from type");
+        Check(SizeAnalysis.Unoptimized(s, "texture-no-crunch").Count == 1 && SizeAnalysis.Unoptimized(s, null, "audio").Count == 1, "unoptimized filters");
+        var summary = (Dictionary<string, object>)SizeAnalysis.Summary(s)["unoptimized"];
+        Check((int)summary["assets"] == 4 && (long)summary["packedBytes"] == -1, "unoptimized summary");
+    }
+
     public static void Main()
     {
         Check(SizeAnalysis.CategoryForType("TMPro.TMP_FontAsset") == "fonts", "TMP font category");
@@ -138,6 +202,7 @@ internal static class SizeAnalysisChecks
         var parsed = (Dictionary<string, object>)Json.Parse(json);
         var list = (List<object>)parsed["b"];
         Check(parsed["a"] == null && (long)list[0] == 1 && (double)list[1] == 2.5 && (string)list[2] == "q\"\n" && (bool)list[3], "json round trip");
-        Console.WriteLine("Size analysis checks passed: categories, rollup, diff, growers/shrinkers, budget resolution, checks and exit codes, JSON.");
+        UnoptimizedChecks();
+        Console.WriteLine("Size analysis checks passed: categories, rollup, diff, growers/shrinkers, budget resolution, checks and exit codes, JSON, unoptimized rules and rows.");
     }
 }

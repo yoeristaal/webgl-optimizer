@@ -63,6 +63,11 @@ namespace CrazyGames.Reporting
         public long estimatedRgbaBaseBytes = -1;
         public TextureSizeSettings texture;
         public AudioSizeSettings audio;
+        /// <summary>2.13: model importer settings for model files.</summary>
+        public ModelSizeSettings model;
+        /// <summary>2.13: true when at least one size finding in SizeAnalysis.UnoptimizedCodes applies; codes list them.</summary>
+        public bool unoptimized;
+        public string[] unoptimizedCodes;
     }
 
     [Serializable] public sealed class TextureSizeSettings
@@ -71,6 +76,10 @@ namespace CrazyGames.Reporting
         public bool platformOverride, sourceHasAlpha, alphaIsTransparency, readable, mipmaps;
         public string platform, format, actualFormat, compression, alphaSource, alphaUsage, npotScale, spriteMode;
         public bool crunch;
+        /// <summary>2.13: compressed automatic format that supports Crunch (DXT/ETC), with Crunch off. Same rule as the Textures tab.</summary>
+        public bool crunchEligible;
+        /// <summary>2.13: importer texture type. Unity does not apply Non-Power of 2 scaling to Sprite and GUI textures.</summary>
+        public string textureType;
     }
 
     [Serializable] public sealed class AudioSizeSettings
@@ -79,6 +88,12 @@ namespace CrazyGames.Reporting
         public bool platformOverride, forceToMono, preloadAudioData, loadInBackground;
         public float quality, duration;
         public int channels, frequency;
+    }
+
+    [Serializable] public sealed class ModelSizeSettings
+    {
+        public bool readable, optimizePolygons, optimizeVertices;
+        public string meshCompression;
     }
 
     [Serializable] public sealed class SizeFinding

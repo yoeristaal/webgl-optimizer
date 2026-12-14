@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.13.0] - 2026-12-14
+
+### Added
+- Unoptimized assets: one shared rule set (`SizeAnalysis.UnoptimizedIssues`) flags textures that are uncompressed, crunchable without Crunch, non-power-of-two with a side that is not a multiple of 4 (blocks DXT/ETC compression), scaled up by Non-Power of 2 scaling, or over 2048 px; PCM audio and Vorbis quality above 70%; and models with mesh compression off. Review notes (NPOT that compresses fine, Read/Write, mipmaps, alpha, large assets) are not flagged.
+- Build Logs tab: an **Unoptimized** column with a warning icon, short labels and a tooltip with reasons and fixes, checked against current import settings for the active platform (nothing is loaded or reimported); an **Only unoptimized** filter; a count and size of flagged rows; and **Copy unoptimized list**, which copies bytes, path, labels and reasons as tab-separated text, largest first.
+- Inventory: `assets[].unoptimized` and `unoptimizedCodes`, `texture.crunchEligible` and `texture.textureType`, `assets[].model` importer settings, and new warning findings `texture-no-crunch`, `texture-npot-uncompressed`, `texture-npot-upscaled`, `audio-quality-high` and `model-compression-off`. `texture-dimensions` is estimated from source size, NPOT scaling and max size when the platform is not active. Summaries and the CLI result JSON include an `unoptimized` count, packed bytes and count per code. Editor API: `BuildSizeInventory.UnoptimizedAssets(code, category)`.
+- Python and standalone C# checks for the rules, row order, filters and summary.
+
+### Changed
+- `build_sizes.py unoptimized` lists unoptimized assets (largest first, with category, sizes and reasons) instead of every warning finding, and accepts `--code`, `--category`, `--limit` and `--format text`. Use `findings --severity warning` for the old output.
+
 ## [2.12.0] - 2026-12-11
 
 ### Added

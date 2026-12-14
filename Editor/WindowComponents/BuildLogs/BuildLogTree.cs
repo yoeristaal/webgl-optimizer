@@ -46,6 +46,9 @@ namespace CrazyOptimizer.Editor.WindowComponents.BuildLogs
                     items = items.Order(i => i.data.sizePercentage, ascending);
                     break;
                 case 2:
+                    items = items.Order(i => i.data.unoptimizedIssues.Count, ascending).ThenByDescending(i => i.data.sizeInBytes);
+                    break;
+                case 3:
                     items = items.Order(i => i.data.filePath, ascending);
                     break;
             }
@@ -120,7 +123,19 @@ namespace CrazyOptimizer.Editor.WindowComponents.BuildLogs
                     GUI.Label(cellRect, $"{item.data.sizePercentage:0.##}%");
                     break;
                 case 2:
-                    GUI.Label(cellRect, item.data.filePath);
+                    if (item.data.IsUnoptimized)
+                    {
+                        var issues = item.data.unoptimizedIssues;
+                        string labels = string.Join(", ", issues.Select(i => CrazyGames.Reporting.SizeAnalysis.UnoptimizedLabel(i.code)));
+                        string tooltip = string.Join("\n\n", issues.Select(i => i.reason + "\nFix: " + i.recommendation));
+                        var content = new GUIContent(labels, EditorGUIUtility.IconContent("console.warnicon.sml").image, tooltip);
+                        GUI.Label(cellRect, content);
+                    }
+                    break;
+                case 3:
+                    GUI.Label(cellRect, item.data.IsUnoptimized
+                        ? new GUIContent(item.data.filePath, string.Join("\n", item.data.unoptimizedIssues.Select(i => i.reason)))
+                        : new GUIContent(item.data.filePath));
                     break;
             }
         }

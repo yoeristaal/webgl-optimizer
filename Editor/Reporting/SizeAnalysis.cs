@@ -181,6 +181,7 @@ namespace CrazyGames.Reporting
                 ["buildId"] = s.buildId, ["platform"] = s.platform, ["profilePath"] = s.profilePath ?? "",
                 ["outputPath"] = s.outputPath, ["downloadBytes"] = s.downloadBytes, ["downloadCompressed"] = s.downloadCompressed,
                 ["packedAssetsAvailable"] = s.packedAssetsAvailable,
+                ["unoptimized"] = UnoptimizedSummary(s),
                 ["categories"] = s.categories.Select(c => (object)new Dictionary<string, object>
                 {
                     ["category"] = c.category, ["packedObjects"] = c.packedObjects, ["packedBytes"] = c.packedBytes,
@@ -414,6 +415,186 @@ namespace CrazyGames.Reporting
             if (status == "fail") return 1;
             if (status == "warn" && (bool)budget["failOnWarning"]) return 3;
             return 0;
+        }
+
+        // ---- Unoptimized assets ----
+
+        /// <summary>
+        /// Finding codes that mark an asset as unoptimized: importer settings with a known, usually safe size win.
+        /// Review-only notes (texture-npot, texture-readable, mipmaps, alpha, large-packed-asset) are not included.
+        /// Mirrors UNOPTIMIZED_CODES in Tools~/build_sizes.py.
+        /// </summary>
+        public static readonly string[] UnoptimizedCodes =
+        {
+            "texture-uncompressed", "texture-no-crunch", "texture-npot-uncompressed", "texture-npot-upscaled",
+            "texture-dimensions", "audio-pcm", "audio-quality-high", "model-compression-off"
+        };
+
+        /// <summary>Short labels for editor rows and lists.</summary>
+        public static string UnoptimizedLabel(string code)
+        {
+            switch (code)
+            {
+                case "texture-uncompressed": return "Uncompressed texture";
+                case "texture-no-crunch": return "No Crunch";
+                case "texture-npot-uncompressed": return "NPOT, not a multiple of 4";
+                case "texture-npot-upscaled": return "NPOT scaled up";
+                case "texture-dimensions": return "Over 2048 px";
+                case "audio-pcm": return "PCM audio";
+                case "audio-quality-high": return "Vorbis quality > 70%";
+                case "model-compression-off": return "Mesh compression off";
+                default: return code;
+            }
+        }
+
+        private static readonly HashSet<string> UncompressedFormats = new HashSet<string>(StringComparer.Ordinal)
+            { "RGBA32", "RGB24", "ARGB32", "BGRA32", "RGBA64", "RGB48", "RGBAHalf", "RGBAFloat", "RGBA4444", "ARGB4444", "RGB565", "R8", "R16", "Alpha8", "RG16", "RGHalf", "RHalf", "RFloat", "RGFloat" };
+
+        /// <summary>
+        /// Evaluates the size rules for one asset from its captured settings only, so the Build Logs tab (importer settings,
+        /// nothing loaded) and the post-build inventory flag the same assets. Severity is warning; evidence is left to the caller.
+        /// </summary>
+        public static List<SizeFinding> UnoptimizedIssues(AssetSize asset)
+        {
+            var result = new List<SizeFinding>();
+            void Add(string code, string reason, string recommendation) =>
+                result.Add(new SizeFinding { path = asset.path, code = code, severity = "warning", reason = reason, recommendation = recommendation });
+            var t = asset.texture;
+            if (t != null)
+            {
+                bool uncompressedSetting = t.compression == "Uncompressed";
+                bool actualKnown = !string.IsNullOrEmpty(t.actualFormat) && t.actualFormat != "Unknown";
+                bool actualUncompressed = actualKnown && UncompressedFormats.Contains(t.actualFormat);
+                if (uncompressedSetting || actualUncompressed)
+                    Add("texture-uncompressed", "Effective texture settings or imported format indicate uncompressed storage.",
+                        "Evaluate a supported compressed format for the browser/GPU targets and visually validate after rebuilding.");
+                if (t.crunchEligible && !t.crunch)
+                    Add("texture-no-crunch", "Texture uses a compressed format that supports Crunch, but Crunch is off.",
+                        "Enable Crunch for the Web platform (Textures tab batch fix) and review quality; Crunch lowers build and download size at the cost of import time and load-time decompression.");
+                var size = EffectiveTextureSize(t, out bool estimated, out bool scaled);
+                bool npot = !PowerOfTwo(t.sourceWidth) || !PowerOfTwo(t.sourceHeight);
+                if (npot && size.w > 0)
+                {
+                    if (scaled)
+                    {
+                        var source = ClampToMax(t.sourceWidth, t.sourceHeight, t.maxSize);
+                        long sourceArea = (long)source.w * source.h;
+                        long finalArea = (long)size.w * size.h;
+                        if (sourceArea > 0 && finalArea >= sourceArea * 3 / 2)
+                            Add("texture-npot-upscaled",
+                                $"Non-power-of-two source {t.sourceWidth}x{t.sourceHeight} is scaled up to {size.w}x{size.h} ({(double)finalArea / sourceArea:0.0}x the pixels) by Non-Power of 2 = {t.npotScale}.",
+                                "Resize the source to a power of two at the size you need, or set Non-Power of 2 to ToNearest or ToSmaller and check the result.");
+                    }
+                    else if (!uncompressedSetting && (size.w % 4 != 0 || size.h % 4 != 0) && (!actualKnown || actualUncompressed))
+                        Add("texture-npot-uncompressed",
+                            $"{(estimated ? "Estimated imported" : "Imported")} size {size.w}x{size.h} is not a multiple of 4, so DXT/ETC block compression and Crunch {(actualKnown ? "were not applied" : "may not apply")} and the texture can be stored uncompressed.",
+                            "Resize the source so both sides are multiples of 4 (ideally a power of two), pack it into a sprite atlas, or set Non-Power of 2 to ToNearest for non-UI textures. Check the imported format in the Inspector after reimport.");
+                }
+                if (Math.Max(size.w, size.h) > 2048)
+                    Add("texture-dimensions", (estimated ? "Estimated imported" : "Imported") + " texture exceeds 2048 pixels on one axis.",
+                        "Compare to maximum on-screen size before reducing the platform max size.");
+            }
+            var a = asset.audio;
+            if (a != null)
+            {
+                if (a.compression == "PCM")
+                    Add("audio-pcm", "Effective audio format is PCM.",
+                        "Evaluate compressed audio and quality for the target; preserve short latency-sensitive effects where justified.");
+                else if (a.compression == "Vorbis" && a.quality > 0.7f)
+                    Add("audio-quality-high", $"Vorbis quality is {a.quality * 100:0}%, above 70%.",
+                        "Lower quality to about 70% (Audio tab batch fix) and listen for artifacts, especially in dialogue and music.");
+            }
+            if (asset.model != null && asset.model.meshCompression == "Off")
+                Add("model-compression-off", "Mesh compression is off.",
+                    "Set mesh compression to Low (Models tab batch fix) and check geometry and animation for artifacts.");
+            return result;
+        }
+
+        /// <summary>Count and packed bytes of unoptimized assets; packedBytes is -1 when any of them is unknown.</summary>
+        public static Dictionary<string, object> UnoptimizedSummary(SizeInventory s)
+        {
+            var rows = Unoptimized(s);
+            return new Dictionary<string, object>
+            {
+                ["assets"] = rows.Count, ["packedBytes"] = SumKnown(rows.Select(r => (long)r["packedBytes"])),
+                ["byCode"] = UnoptimizedCodes.Select(c => (object)new Dictionary<string, object>
+                    { ["code"] = c, ["assets"] = rows.Count(r => ((List<object>)r["reasons"]).Any(x => (string)((Dictionary<string, object>)x)["code"] == c)) }).ToList()
+            };
+        }
+
+        /// <summary>Applies UnoptimizedIssues results to the asset flag.</summary>
+        public static void MarkUnoptimized(AssetSize asset, IEnumerable<SizeFinding> issues)
+        {
+            asset.unoptimizedCodes = issues.Select(i => i.code).Distinct().ToArray();
+            asset.unoptimized = asset.unoptimizedCodes.Length > 0;
+        }
+
+        /// <summary>
+        /// Unoptimized assets from findings, largest packed contribution first (unknown last). Works for reports captured
+        /// before 2.13, which only have the older codes.
+        /// </summary>
+        public static List<Dictionary<string, object>> Unoptimized(SizeInventory s, string code = null, string category = null)
+        {
+            EnsureRollup(s);
+            var codes = new HashSet<string>(UnoptimizedCodes, StringComparer.Ordinal);
+            var assets = s.assets.GroupBy(a => a.path ?? "", StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            return s.findings.Where(f => codes.Contains(f.code)).GroupBy(f => f.path ?? "", StringComparer.Ordinal)
+                .Where(g => code == null || g.Any(f => f.code == code))
+                .Select(g =>
+                {
+                    assets.TryGetValue(g.Key, out var asset);
+                    return new Dictionary<string, object>
+                    {
+                        ["path"] = g.Key, ["category"] = asset?.category ?? "otherAssets",
+                        ["packedBytes"] = asset?.packedBytes ?? -1L, ["sourceBytes"] = asset?.sourceBytes ?? -1L,
+                        ["reasons"] = g.Select(f => (object)new Dictionary<string, object>
+                            { ["code"] = f.code, ["label"] = UnoptimizedLabel(f.code), ["reason"] = f.reason, ["recommendation"] = f.recommendation }).ToList()
+                    };
+                })
+                .Where(row => category == null || (string)row["category"] == category)
+                .OrderBy(row => (long)row["packedBytes"] < 0 ? 1 : 0).ThenByDescending(row => (long)row["packedBytes"])
+                .ThenBy(row => (string)row["path"], StringComparer.Ordinal).ToList();
+        }
+
+        private static bool PowerOfTwo(int n) => n > 0 && (n & (n - 1)) == 0;
+        private static (int w, int h) ClampToMax(double w, double h, int maxSize)
+        {
+            double largest = Math.Max(w, h);
+            if (maxSize > 0 && largest > maxSize) { w = w * maxSize / largest; h = h * maxSize / largest; }
+            return ((int)Math.Max(1, Math.Round(w)), (int)Math.Max(1, Math.Round(h)));
+        }
+
+        /// <summary>
+        /// Imported size when known; otherwise the source size after Non-Power of 2 scaling and the max-size clamp.
+        /// Sprites and UI textures are never NPOT-scaled by Unity.
+        /// </summary>
+        public static (int w, int h) EffectiveTextureSize(TextureSizeSettings t, out bool estimated, out bool scaled)
+        {
+            string scale = t.npotScale ?? "None";
+            bool spriteOrUi = string.IsNullOrEmpty(t.textureType)
+                ? !string.IsNullOrEmpty(t.spriteMode) && t.spriteMode != "None"
+                : t.textureType == "Sprite" || t.textureType == "GUI";
+            scaled = scale != "None" && !spriteOrUi
+                && (!PowerOfTwo(t.sourceWidth) || !PowerOfTwo(t.sourceHeight));
+            estimated = t.importedWidth <= 0 || t.importedHeight <= 0;
+            if (!estimated) return (t.importedWidth, t.importedHeight);
+            if (t.sourceWidth <= 0 || t.sourceHeight <= 0) return (0, 0);
+            return scaled ? ClampToMax(ScalePowerOfTwo(t.sourceWidth, scale), ScalePowerOfTwo(t.sourceHeight, scale), t.maxSize)
+                : ClampToMax(t.sourceWidth, t.sourceHeight, t.maxSize);
+        }
+
+        private static int ScalePowerOfTwo(int n, string scale)
+        {
+            if (PowerOfTwo(n)) return n;
+            int larger = 1;
+            while (larger < n) larger <<= 1;
+            int smaller = larger >> 1;
+            switch (scale)
+            {
+                case "ToLarger": return larger;
+                case "ToSmaller": return smaller;
+                default: return n - smaller < larger - n ? smaller : larger; // ToNearest
+            }
         }
     }
 

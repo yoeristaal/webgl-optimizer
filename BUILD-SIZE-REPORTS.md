@@ -80,6 +80,8 @@ All byte quantities are integer bytes. **-1 means unknown**, not zero. Unknown p
 | `outputs[].category`, `outputs[].download` | Schema 2. Category and download group: `core`, `streaming`, `template` (index.html, TemplateData) or `none` (symbols, files outside the build folder, non-WebGL outputs). |
 | `outputs[].uncompressedBytes` | Schema 2. `fileBytes` for uncompressed files; the decompressed length for gzip, and for Brotli when the Editor runtime provides a Brotli decoder; otherwise -1. |
 | `packedAssets[].category`, `assets[].category` | Schema 2. Category of the packed object type. An asset takes the category of its largest packed contribution. |
+| `assets[].unoptimized`, `assets[].unoptimizedCodes` | 2.13. True when at least one unoptimized finding applies, with its codes. See [Unoptimized assets](#unoptimized-assets). |
+| `assets[].model` | 2.13. Model importer settings: `meshCompression`, `readable`, `optimizePolygons`, `optimizeVertices`. |
 | `findings` | Separate list: `path`, stable `code`, `severity` (`info`/`warning`), `reason`, `evidence`, `recommendation`. Evidence is text or a JSON-encoded settings object. |
 
 The snapshot also records build GUID, timestamps, Unity version, platform, active profile observed at capture, absolute project/output paths, detailed-report/packed coverage flags, coverage notes, settings fingerprint and `staleAtCapture`. Historical build profile identity is not supplied by Unity's report; `profilePath` is capture context. Ensure baseline and after builds use the intended configuration.
@@ -87,6 +89,31 @@ The snapshot also records build GUID, timestamps, Unity version, platform, activ
 Texture evidence includes source/imported dimensions, active effective format and actual imported format, platform override, max size, compression/crunch, NPOT scaling, sprite mode, source alpha, alpha source, alpha usage, mipmaps and readable flag. Alpha pixels are inspected only when the imported texture is already readable and at most 16 million pixels; otherwise usage is explicitly `not-scanned`. The exporter never changes readability or reimports. A non-square/NPOT image is informational. Padding to square may increase allocation; Single→Multiple is not a compression fix and can break references. Readable/mipmap recommendations include their memory/visual tradeoffs.
 
 Audio includes effective codec/quality/load type/sample-rate settings, override, duration/channels/frequency, mono, preload and background flags. Font/TMP and shader objects and their dependent textures appear when Unity reports them. Font fallback/atlas and shader stripping recommendations are review prompts; variant counts are unavailable. External Addressables/AssetBundle contents need separate reports. StreamingAssets uses source/delivered bytes, not invented packed size.
+
+## Unoptimized assets
+
+An asset is unoptimized when one of these warning findings applies. They are the same rules as the Build Logs **Unoptimized** column, evaluated by `SizeAnalysis.UnoptimizedIssues` from the captured settings:
+
+| Code | Rule |
+| --- | --- |
+| `texture-uncompressed` | Effective compression is None, or the imported format is uncompressed. |
+| `texture-no-crunch` | Compressed automatic format that supports Crunch (DXT/ETC) with Crunch off (`texture.crunchEligible`, the Textures tab rule). |
+| `texture-npot-uncompressed` | Non-power-of-two texture that is not rescaled (Sprite/GUI type or Non-Power of 2 = None) with a side that is not a multiple of 4, unless the imported format is known to be compressed. |
+| `texture-npot-upscaled` | Non-Power of 2 scaling makes the texture at least 1.5× the source pixels after the max-size clamp. |
+| `texture-dimensions` | Imported size over 2048 px on one side; estimated from source size, NPOT scaling and max size when the platform is not active. |
+| `audio-pcm` | Effective audio format is PCM. |
+| `audio-quality-high` | Vorbis quality above 70% (the Audio tab rule). |
+| `model-compression-off` | Model mesh compression is off (the Models tab rule). |
+
+`texture-npot` (info), `texture-readable`, `large-packed-asset` and the other review findings do not make an asset unoptimized. Reports captured before 2.13 only have `texture-uncompressed`, `texture-dimensions` and `audio-pcm`.
+
+```powershell
+python E:/Github/webgl-optimizer/Tools~/build_sizes.py --project E:/Unity/Codex/Codex unoptimized
+python E:/Github/webgl-optimizer/Tools~/build_sizes.py --project E:/Unity/Codex/Codex unoptimized --format text
+python E:/Github/webgl-optimizer/Tools~/build_sizes.py --project E:/Unity/Codex/Codex unoptimized --code texture-no-crunch --category textures --limit 20
+```
+
+`unoptimized` returns one row per asset, largest `packedBytes` first (unknown last): `path`, `category`, `packedBytes`, `sourceBytes` and `reasons` (`code`, `label`, `reason`, `recommendation`). `--format text` prints `bytes<TAB>path<TAB>labels` lines and a total instead of JSON. `summary` (and the CLI result JSON) includes `unoptimized`: the asset count, their packed bytes (-1 when any is unknown) and the count per code. In the Editor, `BuildSizeInventory.UnoptimizedAssets(code, category)` returns the same rows.
 
 ## Categories and download size
 
@@ -123,9 +150,9 @@ python E:/Github/webgl-optimizer/Tools~/build_sizes.py --project E:/Unity/Codex/
 
 `summary` returns the category rollup and `downloadBytes` (computed with the same rules for schema 1 reports). `diff` and `budget` compare with `--before`, or by default with the newest earlier snapshot `<buildId>-<ticks>.json` in the report's folder from another build with the same platform and profile; `diff` fails with exit 2 when there is none. `budget` takes `--budget <file>` (default: 30 MiB) and exits 1 on a failed check, 3 on a warning with `failOnWarning`, 0 otherwise.
 
-`largest` defaults to 20 packed assets; outputs default to observed `fileBytes`. `suspicious` selects packed contributors ≥1 MiB (`large-packed-asset`). `unoptimized` defaults to warning-level review candidates, not proven defects. `findings` accepts `--code` and `--severity`. `delta` defaults to packed assets and accepts `--scope`, `--metric`, `--limit`; removed/new rows use zero only for genuinely absent rows, while unknown measurements yield `deltaBytes: null`. Output comparisons normalize paths relative to each build root. Cross-platform, different observed profiles and missing packed coverage comparisons are rejected. Hashed filenames are shown as additions/removals, not guessed renames.
+`largest` defaults to 20 packed assets; outputs default to observed `fileBytes`. `suspicious` selects packed contributors ≥1 MiB (`large-packed-asset`). `unoptimized` lists assets with a known size win (see [Unoptimized assets](#unoptimized-assets)); it no longer returns every warning finding, use `findings --severity warning` for that. `findings` accepts `--code` and `--severity`. `delta` defaults to packed assets and accepts `--scope`, `--metric`, `--limit`; removed/new rows use zero only for genuinely absent rows, while unknown measurements yield `deltaBytes: null`. Output comparisons normalize paths relative to each build root. Cross-platform, different observed profiles and missing packed coverage comparisons are rejected. Hashed filenames are shown as additions/removals, not guessed renames.
 
-Every successful CLI response is JSON: `{ "schemaVersion": 1, "command": "...", "report": "...", "result": ... }` (the response schema, independent of the inventory schema). Failures write `{ "schemaVersion": 1, "error": "..." }` to stderr with exit code 2; successful queries use 0, and `budget` uses 1 or 3 as above. The script reads inventory schemas 1 and 2. Missing inventory is a successful `status` query with `stale: true`. Query functions `load`, `largest`, `findings`, `delta`, `status` can also be imported from the script; calls never modify reports.
+Every successful CLI response is JSON: `{ "schemaVersion": 1, "command": "...", "report": "...", "result": ... }` (the response schema, independent of the inventory schema). Failures write `{ "schemaVersion": 1, "error": "..." }` to stderr with exit code 2; successful queries use 0, and `budget` uses 1 or 3 as above. The script reads inventory schemas 1 and 2. Missing inventory is a successful `status` query with `stale: true`. Query functions `load`, `largest`, `findings`, `unoptimized`, `delta`, `status` can also be imported from the script; calls never modify reports.
 
 Run `status` before acting on size data. It checks disk timestamps/sizes, settings fingerprint, missing packed coverage and latest attempt. `StaleReasons()` additionally checks the current Editor platform/profile and Unity dependency hashes. Disk-only status cannot validate imported dependency state or detect every new asset/dependency. A clean status is not proof of complete coverage; always read `coverageNotes`. Capturing an old report flags source/import settings newer than the build. Rebuild for fresh attribution. Changes preserving both timestamps and lengths require Unity dependency checks or a new build.
 

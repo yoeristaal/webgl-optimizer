@@ -30,6 +30,15 @@ _TYPE_CATEGORIES = {
     "code": ("MonoScript",),
 }
 _TYPE_LOOKUP = {name: category for category, names in _TYPE_CATEGORIES.items() for name in names}
+# Finding codes that mark an asset as unoptimized (a known, usually safe size win). Mirrors SizeAnalysis.UnoptimizedCodes.
+UNOPTIMIZED_CODES = ("texture-uncompressed", "texture-no-crunch", "texture-npot-uncompressed", "texture-npot-upscaled",
+                     "texture-dimensions", "audio-pcm", "audio-quality-high", "model-compression-off")
+UNOPTIMIZED_LABELS = {
+    "texture-uncompressed": "Uncompressed texture", "texture-no-crunch": "No Crunch",
+    "texture-npot-uncompressed": "NPOT, not a multiple of 4", "texture-npot-upscaled": "NPOT scaled up",
+    "texture-dimensions": "Over 2048 px", "audio-pcm": "PCM audio", "audio-quality-high": "Vorbis quality > 70%",
+    "model-compression-off": "Mesh compression off",
+}
 
 
 def load(path):
@@ -51,6 +60,53 @@ def findings(report, suspicious=False, code=None, severity=None):
             if (not suspicious or f["code"] == "large-packed-asset")
             and (code is None or f["code"] == code)
             and (severity is None or f["severity"] == severity)]
+
+
+def unoptimized(report, code=None, category=None):
+    """Assets with at least one unoptimized finding, largest packed contribution first (unknown last), with reasons.
+
+    Built from findings, so reports captured before 2.13 work too (with the older codes only).
+    """
+    if code is not None and code not in UNOPTIMIZED_CODES:
+        raise ValueError("Unknown unoptimized code %r (expected one of: %s)" % (code, ", ".join(UNOPTIMIZED_CODES)))
+    assets = {}
+    for asset in report.get("assets", []):
+        assets.setdefault(asset.get("path", ""), asset)
+    grouped = {}
+    for f in report.get("findings", []):
+        if f.get("code") in UNOPTIMIZED_CODES:
+            grouped.setdefault(f.get("path", ""), []).append(f)
+    rows = []
+    for path, found in grouped.items():
+        if code is not None and not any(f["code"] == code for f in found):
+            continue
+        asset = assets.get(path, {})
+        kind = asset.get("category") or ("streamingAssets" if asset.get("inclusion") == "streaming-candidate"
+                                         else category_for_type(asset.get("type")))
+        row = dict(path=path, category=kind, packedBytes=asset.get("packedBytes", -1),
+                   sourceBytes=asset.get("sourceBytes", -1),
+                   reasons=[dict(code=f["code"], label=UNOPTIMIZED_LABELS[f["code"]], reason=f.get("reason"),
+                                 recommendation=f.get("recommendation")) for f in found])
+        if category is None or row["category"] == category:
+            rows.append(row)
+    rows.sort(key=lambda r: (r["packedBytes"] < 0, -r["packedBytes"], r["path"]))
+    return rows
+
+
+def unoptimized_summary(report):
+    rows = unoptimized(report)
+    return dict(assets=len(rows), packedBytes=_sum_known(r["packedBytes"] for r in rows),
+                byCode=[dict(code=c, assets=sum(1 for r in rows if any(x["code"] == c for x in r["reasons"])))
+                        for c in UNOPTIMIZED_CODES])
+
+
+def unoptimized_text(rows):
+    """Plain list for people: bytes, path and short labels, tab-separated, largest first."""
+    lines = ["%s\t%s\t%s" % ("?" if r["packedBytes"] < 0 else r["packedBytes"], r["path"],
+                              ", ".join(x["label"] for x in r["reasons"])) for r in rows]
+    known = _sum_known(r["packedBytes"] for r in rows)
+    lines.append("%d unoptimized asset(s), %s packed bytes" % (len(rows), "unknown" if known < 0 else known))
+    return "\n".join(lines)
 
 
 def delta(before, after, scope="assets", metric="packedBytes"):
@@ -176,7 +232,8 @@ def summary(report):
     rolled = rollup(report)
     return dict(buildId=report.get("buildId"), platform=report.get("platform"), profilePath=report.get("profilePath", ""),
                 outputPath=report.get("outputPath"), downloadBytes=rolled["downloadBytes"], downloadCompressed=rolled["downloadCompressed"],
-                packedAssetsAvailable=bool(report.get("packedAssetsAvailable")), categories=rolled["categories"])
+                packedAssetsAvailable=bool(report.get("packedAssetsAvailable")), unoptimized=unoptimized_summary(report),
+                categories=rolled["categories"])
 
 
 def comparable(before, after):
@@ -415,9 +472,15 @@ def main(argv=None):
             command.add_argument("--limit", type=int, default=20)
         if name == "largest":
             command.add_argument("--min-bytes", type=int, default=0)
-        if name in ("suspicious", "unoptimized", "findings"):
+        if name in ("suspicious", "findings"):
             command.add_argument("--code")
             command.add_argument("--severity", choices=("info", "warning", "error"))
+        if name == "unoptimized":
+            command.add_argument("--code", choices=UNOPTIMIZED_CODES)
+            command.add_argument("--category", choices=CATEGORIES)
+            command.add_argument("--limit", type=int, default=0, help="Largest N assets (default: all)")
+            command.add_argument("--format", choices=("json", "text"), default="json",
+                                 help="text prints one tab-separated line per asset instead of the JSON response")
         if name == "delta":
             command.add_argument("--before", type=Path, required=True)
         if name in ("diff", "budget"):
@@ -457,6 +520,15 @@ def main(argv=None):
                     result = budget(report, comparison, settings)
                     result["baselinePath"] = str(baseline_path) if baseline_path else None
                     code = budget_exit_code(result)
+            elif args.command == "unoptimized":
+                if args.limit < 0:
+                    raise ValueError("--limit must be nonnegative")
+                result = unoptimized(report, args.code, args.category)
+                if args.limit:
+                    result = result[:args.limit]
+                if args.format == "text":
+                    print(unoptimized_text(result))
+                    return EXIT_OK
             elif args.command in ("largest", "delta"):
                 if args.limit < 0:
                     raise ValueError("--limit must be nonnegative")
@@ -468,8 +540,7 @@ def main(argv=None):
                 else:
                     result = delta(load(args.before), report, args.scope, metric)[:args.limit]
             else:
-                severity = args.severity or ("warning" if args.command == "unoptimized" else None)
-                result = findings(report, args.command == "suspicious", args.code, severity)
+                result = findings(report, args.command == "suspicious", args.code, args.severity)
         print(json.dumps(dict(schemaVersion=1, command=args.command, report=str(path), result=result), indent=2))
         return code if args.command == "budget" else EXIT_OK
     except (OSError, ValueError, KeyError, TypeError) as exc:

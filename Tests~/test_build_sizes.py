@@ -353,5 +353,75 @@ class SizeRollupDiffBudget(unittest.TestCase):
             self.assertEqual(2, self.run_cli("--report", older, "diff")[0])  # nothing earlier
 
 
+def unoptimized_report():
+    """Mirrors UnoptimizedRows in SizeAnalysisChecks.cs."""
+    def finding(path, code, severity="warning"):
+        return dict(path=path, code=code, severity=severity, reason=code + " reason", recommendation=code + " fix")
+    return dict(schemaVersion=2, platform="WebGL", profilePath="", packedAssetsAvailable=True, outputPath="C:/out", outputs=[],
+                assets=[dict(path="Assets/bg.png", type="UnityEngine.Texture2D", category="textures", packedBytes=4000, sourceBytes=900),
+                        dict(path="Assets/icon.png", type="UnityEngine.Texture2D", category="textures", packedBytes=600),
+                        dict(path="Assets/music.ogg", type="UnityEngine.AudioClip", category="audio", packedBytes=3000),
+                        dict(path="Assets/Resources/odd.png", type="UnityEngine.Texture2D", packedBytes=-1, inclusion="resources-candidate"),
+                        dict(path="Assets/ok.png", type="UnityEngine.Texture2D", category="textures", packedBytes=9000)],
+                findings=[finding("Assets/bg.png", "texture-no-crunch"), finding("Assets/bg.png", "texture-npot-uncompressed"),
+                          finding("Assets/bg.png", "texture-npot", "info"), finding("Assets/icon.png", "texture-uncompressed"),
+                          finding("Assets/music.ogg", "audio-quality-high"), finding("Assets/Resources/odd.png", "texture-npot-upscaled"),
+                          finding("Assets/ok.png", "texture-readable"), finding("Assets/ok.png", "large-packed-asset")])
+
+
+class UnoptimizedAssets(unittest.TestCase):
+    def test_rows_are_grouped_sorted_and_explained(self):
+        rows = query.unoptimized(unoptimized_report())
+        self.assertEqual(["Assets/bg.png", "Assets/music.ogg", "Assets/icon.png", "Assets/Resources/odd.png"], [r["path"] for r in rows])
+        self.assertEqual(["texture-no-crunch", "texture-npot-uncompressed"], [x["code"] for x in rows[0]["reasons"]])
+        self.assertEqual("No Crunch", rows[0]["reasons"][0]["label"])
+        self.assertEqual("texture-no-crunch fix", rows[0]["reasons"][0]["recommendation"])
+        self.assertEqual("textures", rows[3]["category"])  # derived from type when the asset has no category
+
+    def test_review_only_findings_are_not_unoptimized(self):
+        paths = [r["path"] for r in query.unoptimized(unoptimized_report())]
+        self.assertNotIn("Assets/ok.png", paths)  # readable and large are review notes, not size wins
+
+    def test_filters(self):
+        report = unoptimized_report()
+        self.assertEqual(["Assets/bg.png"], [r["path"] for r in query.unoptimized(report, code="texture-no-crunch")])
+        self.assertEqual(["Assets/music.ogg"], [r["path"] for r in query.unoptimized(report, category="audio")])
+        with self.assertRaises(ValueError):
+            query.unoptimized(report, code="texture-npot")
+
+    def test_summary_counts(self):
+        result = query.summary(unoptimized_report())["unoptimized"]
+        self.assertEqual(4, result["assets"])
+        self.assertEqual(-1, result["packedBytes"])  # odd.png is unknown
+        counts = {c["code"]: c["assets"] for c in result["byCode"]}
+        self.assertEqual(list(query.UNOPTIMIZED_CODES), [c["code"] for c in result["byCode"]])
+        self.assertEqual(1, counts["texture-no-crunch"])
+        self.assertEqual(0, counts["audio-pcm"])
+
+    def test_older_reports_use_existing_codes(self):
+        report = dict(unoptimized_report(), schemaVersion=1, findings=[
+            dict(path="Assets/icon.png", code="texture-uncompressed", severity="warning"),
+            dict(path="Assets/icon.png", code="texture-readable", severity="warning")])
+        rows = query.unoptimized(report)
+        self.assertEqual(["Assets/icon.png"], [r["path"] for r in rows])
+        self.assertIsNone(rows[0]["reasons"][0]["reason"])
+
+    def test_cli_json_text_and_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text(json.dumps(unoptimized_report()))
+            result = subprocess.run([sys.executable, str(SCRIPT), "--report", str(path), "unoptimized", "--limit", "2"], capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["Assets/bg.png", "Assets/music.ogg"], [r["path"] for r in json.loads(result.stdout)["result"]])
+            result = subprocess.run([sys.executable, str(SCRIPT), "--report", str(path), "unoptimized", "--format", "text"], capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            lines = result.stdout.strip().splitlines()
+            self.assertEqual("4000\tAssets/bg.png\tNo Crunch, NPOT, not a multiple of 4", lines[0])
+            self.assertEqual("?\tAssets/Resources/odd.png\tNPOT scaled up", lines[3])
+            self.assertEqual("4 unoptimized asset(s), unknown packed bytes", lines[4])
+            result = subprocess.run([sys.executable, str(SCRIPT), "--report", str(path), "unoptimized", "--code", "texture-npot"], capture_output=True, text=True)
+            self.assertEqual(2, result.returncode)
+
+
 if __name__ == "__main__":
     unittest.main()
