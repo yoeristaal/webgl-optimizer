@@ -39,7 +39,7 @@ namespace CrazyGames.WindowComponents.TextureOptimizations
             var ascending = multiColumnHeader.IsSortedAscending(sortedColumnIndex);
             switch (sortedColumnIndex)
             {
-                case 9:
+                case 11:
                     items = items.Order(i => i.data.BuildSize, ascending);
                     break;
                 case 0:
@@ -52,21 +52,27 @@ namespace CrazyGames.WindowComponents.TextureOptimizations
                     items = items.Order(i => i.data.TextureMaxSize, ascending);
                     break;
                 case 3:
-                    items = items.Order(i => i.data.TextureCompressionName, ascending);
+                    items = items.Order(i => i.data.TextureWidth, ascending);
                     break;
                 case 4:
-                    items = items.Order(i => i.data.HasCrunchCompression, ascending);
+                    items = items.Order(i => i.data.TextureHeight, ascending);
                     break;
                 case 5:
-                    items = items.Order(i => i.data.CrunchCompressionQuality, ascending);
+                    items = items.Order(i => i.data.TextureCompressionName, ascending);
                     break;
                 case 6:
-                    items = items.Order(i => i.data.OverrideStatus, ascending);
+                    items = items.Order(i => i.data.HasCrunchCompression, ascending);
                     break;
                 case 7:
-                    items = items.Order(i => i.data.TextureFormat, ascending);
+                    items = items.Order(i => i.data.CrunchCompressionQuality, ascending);
                     break;
                 case 8:
+                    items = items.Order(i => i.data.OverrideStatus, ascending);
+                    break;
+                case 9:
+                    items = items.Order(i => i.data.TextureFormat, ascending);
+                    break;
+                case 10:
                     items = items.Order(i => i.data.CompressedSize, ascending);
                     break;
             }
@@ -137,7 +143,7 @@ namespace CrazyGames.WindowComponents.TextureOptimizations
             CenterRectUsingSingleLineHeight(ref cellRect);
             switch (column)
             {
-                case 9:
+                case 11:
                     var buildSize = item.data.BuildSize;
                     GUI.Label(cellRect, new GUIContent(buildSize.HasValue ? EditorUtility.FormatBytes((long)buildSize.Value) : "N/A", BuildAssetReport.SizeTooltip));
                     break;
@@ -153,21 +159,27 @@ namespace CrazyGames.WindowComponents.TextureOptimizations
                     GUI.Label(cellRect, item.data.TextureMaxSize.ToString());
                     break;
                 case 3:
-                    GUI.Label(cellRect, item.data.TextureCompressionName);
+                    GUI.Label(cellRect, item.data.TextureWidth?.ToString() ?? "N/A");
                     break;
                 case 4:
-                    GUI.Label(cellRect, item.data.HasCrunchCompression ? "yes" : "no");
+                    GUI.Label(cellRect, item.data.TextureHeight?.ToString() ?? "N/A");
                     break;
                 case 5:
-                    GUI.Label(cellRect, item.data.CrunchCompressionQuality.ToString());
+                    GUI.Label(cellRect, item.data.TextureCompressionName);
                     break;
                 case 6:
-                    GUI.Label(cellRect, item.data.OverrideStatus);
+                    GUI.Label(cellRect, item.data.HasCrunchCompression ? "yes" : "no");
                     break;
                 case 7:
-                    GUI.Label(cellRect, item.data.TextureFormat.ToString());
+                    GUI.Label(cellRect, item.data.CrunchCompressionQuality.ToString());
                     break;
                 case 8:
+                    GUI.Label(cellRect, item.data.OverrideStatus);
+                    break;
+                case 9:
+                    GUI.Label(cellRect, item.data.TextureFormat.ToString());
+                    break;
+                case 10:
                     var size = item.data.CompressedSize;
                     GUI.Label(cellRect, size.HasValue ? EditorUtility.FormatBytes(size.Value) : "N/A");
                     break;

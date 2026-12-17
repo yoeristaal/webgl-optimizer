@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.14.0] - 2026-12-17
+
+### Added
+- Textures tab: sortable Width and Height columns show imported dimensions in pixels after max-size downscaling, NPOT scaling and active platform overrides (for example, 1024×512 limited to 256 shows 256×128).
+
 ## [2.13.0] - 2026-12-14
 
 ### Added
