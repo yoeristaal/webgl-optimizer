@@ -6,7 +6,7 @@ This is a maintained fork of CrazyGames' original WebGL Optimizer (which CrazyGa
 
 Minimum required version: Unity 6000.3.
 
-Once you have imported the package from GitHub, or our SDK which also contains this tool, it will be accessible in the `Tools > WebGL Optimizer` menu option.
+After importing the package or SDK, choose **Tools > WebGL Optimizer > Open analysis window**.
 
 Analysis tabs automatically run once when first opened after an editor reload. Use their **Analyze** buttons for manual refreshes or retries; opening a tab again keeps its existing results.
 

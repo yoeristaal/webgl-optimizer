@@ -18,7 +18,7 @@ namespace CrazyGames
         private readonly string[] _toolbarStrings = { "Export", "Textures", "Models", "Materials", "Build Profiles", "Audio clips", "Build logs", "About" };
         public static EditorWindow EditorWindowInstance;
 
-        [MenuItem("Tools/WebGL Optimizer")]
+        [MenuItem("Tools/WebGL Optimizer/Open analysis window")]
         public static void ShowWindow()
         {
             EditorWindowInstance = GetWindow(typeof(OptimizerWindow), false, "WebGL Optimizer");

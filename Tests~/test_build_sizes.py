@@ -17,6 +17,19 @@ spec.loader.exec_module(query)
 
 
 class BuildSizeQueries(unittest.TestCase):
+    def test_optimizer_menu_commands_are_distinct_leaves(self):
+        editor = SCRIPT.parents[1] / "Editor"
+        menu = "Tools/WebGL Optimizer"
+        paths = []
+        for source in editor.rglob("*.cs"):
+            paths.extend(re.findall(r'^\s*\[MenuItem\(\s*"([^"]+)"',
+                                    source.read_text(encoding="utf-8-sig"), re.MULTILINE))
+        self.assertNotIn(menu, paths)
+        for command in ("Open analysis window", "Export latest build inventory"):
+            leaf = menu + "/" + command
+            self.assertEqual(paths.count(leaf), 1, leaf)
+            self.assertFalse(any(path.startswith(leaf + "/") for path in paths), leaf)
+
     def test_editor_metadata_guids_are_valid_and_unique(self):
         seen = {}
         editor = SCRIPT.parents[1] / "Editor"

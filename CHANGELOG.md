@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.14.1] - 2026-12-22
+
+### Fixed
+- Moved **Open analysis window** under **Tools > WebGL Optimizer** so the window command and inventory export no longer compete for the same menu path.
+
 ## [2.14.0] - 2026-12-17
 
 ### Added
