@@ -155,6 +155,8 @@ namespace CrazyGames.WindowComponents.TextureOptimizations
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Texture"}, width = 150, minWidth = 150, canSort = true},
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Type"}, width = 60, minWidth = 60, canSort = true},
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Max size"}, width = 60, minWidth = 60, canSort = true},
+                    new MultiColumnHeaderState.Column() {headerContent = new GUIContent("Width", "Imported texture width in pixels after max size, NPOT scaling and active platform overrides."), width = 65, minWidth = 60, canSort = true},
+                    new MultiColumnHeaderState.Column() {headerContent = new GUIContent("Height", "Imported texture height in pixels after max size, NPOT scaling and active platform overrides."), width = 65, minWidth = 60, canSort = true},
                     new MultiColumnHeaderState.Column() {headerContent = new GUIContent() {text = "Compression"}, width = 80, minWidth = 80, canSort = true},
                     new MultiColumnHeaderState.Column()
                         {headerContent = new GUIContent() {text = "Crunch compression"}, width = 120, minWidth = 120, canSort = true},

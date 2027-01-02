@@ -143,6 +143,16 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
                     GUI.Label(cellRect, item.data.SceneCount.ToString());
                     break;
                 case 6:
+                    if (HeadlessProfileBuild.IsRunning && item.data.Profile != null
+                        && HeadlessProfileBuild.RunningProfilePath == AssetDatabase.GetAssetPath(item.data.Profile))
+                    {
+                        using (new EditorGUI.DisabledScope(HeadlessProfileBuild.IsCancelling))
+                        {
+                            if (GUI.Button(cellRect, new GUIContent(HeadlessProfileBuild.IsCancelling ? "Cancelling..." : "Cancel build", "Stop the batch-mode Unity process and its child processes.")))
+                                HeadlessProfileBuild.Cancel();
+                        }
+                        break;
+                    }
                     using (new EditorGUI.DisabledScope(HeadlessProfileBuild.IsRunning || EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer))
                     {
                         if (GUI.Button(cellRect, new GUIContent(HeadlessProfileBuild.IsRunning ? "Build running..." : "Headless build", "Build this profile in a separate Unity batch-mode process without launching the player.")))

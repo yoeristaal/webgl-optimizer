@@ -1,5 +1,47 @@
 # Changelog
 
+## [2.14.1] - 2026-12-22
+
+### Fixed
+- Moved **Open analysis window** under **Tools > WebGL Optimizer** so the window command and inventory export no longer compete for the same menu path.
+
+## [2.14.0] - 2026-12-17
+
+### Added
+- Textures tab: sortable Width and Height columns show imported dimensions in pixels after max-size downscaling, NPOT scaling and active platform overrides (for example, 1024×512 limited to 256 shows 256×128).
+
+## [2.13.0] - 2026-12-14
+
+### Added
+- Unoptimized assets: one shared rule set (`SizeAnalysis.UnoptimizedIssues`) flags textures that are uncompressed, crunchable without Crunch, non-power-of-two with a side that is not a multiple of 4 (blocks DXT/ETC compression), scaled up by Non-Power of 2 scaling, or over 2048 px; PCM audio and Vorbis quality above 70%; and models with mesh compression off. Review notes (NPOT that compresses fine, Read/Write, mipmaps, alpha, large assets) are not flagged.
+- Build Logs tab: an **Unoptimized** column with a warning icon, short labels and a tooltip with reasons and fixes, checked against current import settings for the active platform (nothing is loaded or reimported); an **Only unoptimized** filter; a count and size of flagged rows; and **Copy unoptimized list**, which copies bytes, path, labels and reasons as tab-separated text, largest first.
+- Inventory: `assets[].unoptimized` and `unoptimizedCodes`, `texture.crunchEligible` and `texture.textureType`, `assets[].model` importer settings, and new warning findings `texture-no-crunch`, `texture-npot-uncompressed`, `texture-npot-upscaled`, `audio-quality-high` and `model-compression-off`. `texture-dimensions` is estimated from source size, NPOT scaling and max size when the platform is not active. Summaries and the CLI result JSON include an `unoptimized` count, packed bytes and count per code. Editor API: `BuildSizeInventory.UnoptimizedAssets(code, category)`.
+- Python and standalone C# checks for the rules, row order, filters and summary.
+
+### Changed
+- `build_sizes.py unoptimized` lists unoptimized assets (largest first, with category, sizes and reasons) instead of every warning finding, and accepts `--code`, `--category`, `--limit` and `--format text`. Use `findings --severity warning` for the old output.
+
+## [2.12.0] - 2026-12-11
+
+### Added
+- Headless CLI for CI: `-executeMethod CrazyGames.Reporting.WebGLOptimizerCli.Run` builds a build profile with `DetailedBuildReport` (or analyzes the latest build with `-wgoSkipBuild`), captures the inventory, compares it with the previous comparable build and checks a size budget. It writes a result JSON and exits 0 (ok), 1 (budget failed), 2 (build or tool error) or 3 (budget warning with `failOnWarning`).
+- Inventory schema 2: every output file, packed object and asset gets a category (code, data, textures, audio, meshes, fonts, shaders, animations, other assets, StreamingAssets, template/loader, other), with a per-category rollup of packed, uncompressed and download bytes, and the total download size of the Web build (`.data`, `.wasm`, `.framework.js`, loader and StreamingAssets). Unknown stays -1; per-asset download shares are never estimated.
+- Build diff: per-category deltas and the top 20 growing and shrinking assets against a baseline, using the existing delta rules (incomparable builds rejected, unknown deltas null).
+- Size budget file keyed by build profile path or `*`, defaulting to LOL's 30 MiB download limit, with `maxDownloadBytes`, `warnAtFraction`, `maxGrowthBytes` and `failOnWarning`; each check reports pass, warn, fail or skipped with the measured value and limit.
+- `Tools~/build_sizes.py` reads schema 1 and 2 and adds `summary`, `diff` and `budget` commands, so CI can gate on an existing report without Unity.
+- Documentation for the CLI, result JSON, budget file and CI examples; Python tests and standalone C# checks for categories, rollup, diff and budget.
+
+### Changed
+- The Build Profiles **Headless build** button runs the same CLI, so headless builds use `DetailedBuildReport` and save `<output>.wgo-result.json` with the size breakdown and the default budget check.
+- README: replace the inherited CrazyGames "no longer maintained" banner with a note that this is a maintained fork, and state the Unity 6000.3 requirement.
+
+## [2.11.5] - 2026-12-11
+
+### Fixed
+- Headless profile builds no longer wait forever: the batch-mode Unity process is stopped after a configurable timeout (default 60 minutes, set in the Build Profiles tab), and the running row shows **Cancel build**, which kills the process tree. Script reloads are always unlocked and the running state cleared after a timeout, cancel or error.
+- `Tools~/build_sizes.py` parses C# `ToString("O")` timestamps (7 fractional digits, trailing `Z`) on Python 3.9 and 3.10, so `status` works there again. Adds regression tests with C#-style stamps.
+- An unreadable, newer-schema or undated `latest-success.json` no longer blocks every later capture. It is renamed to `latest-success.json.corrupt` with a warning, and capture continues without a previous snapshot.
+
 ## [2.11.4] - 2026-12-09
 
 ### Documentation

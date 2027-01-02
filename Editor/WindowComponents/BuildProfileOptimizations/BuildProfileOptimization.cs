@@ -47,6 +47,17 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
             GUILayout.FlexibleSpace();
 
             EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            using (new EditorGUI.DisabledScope(HeadlessProfileBuild.IsRunning))
+            {
+                var minutes = EditorGUILayout.IntField(new GUIContent("Headless build timeout (minutes)",
+                    "The batch-mode Unity process and its child processes are stopped after this time."), HeadlessProfileBuild.TimeoutMinutes, GUILayout.Width(280));
+                if (minutes != HeadlessProfileBuild.TimeoutMinutes)
+                    HeadlessProfileBuild.TimeoutMinutes = minutes;
+            }
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
             _analysis.RenderStatus();
             EditorGUILayout.Space(5);
 
@@ -59,7 +70,7 @@ namespace CrazyGames.WindowComponents.BuildProfileOptimizations
             BuildExplanation("Game Name", "The name of the game extracted from the profile name.");
             BuildExplanation("Active", "Whether this profile is currently set as the active build profile.");
             BuildExplanation("Scenes", "Number of scenes included in this build profile.");
-            BuildExplanation("Headless build", "Starts a separate Unity batch-mode process from a saved project copy. Choose an output path; build logs are saved beside it. The copy requires a fresh asset import and is removed when the process exits.");
+            BuildExplanation("Headless build", "Starts a separate Unity batch-mode process from a saved project copy. Choose an output path; build logs are saved beside it. The copy requires a fresh asset import and is removed when the process exits. While it runs, the row shows Cancel build; the process is also stopped after the timeout.");
         }
 
         static void BuildExplanation(string label, string explanation)

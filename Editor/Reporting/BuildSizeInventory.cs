@@ -11,62 +11,6 @@ using UnityEngine;
 
 namespace CrazyGames.Reporting
 {
-    [Serializable] public sealed class SizeInventory
-    {
-        public int schemaVersion = 1;
-        public string buildId, capturedUtc, buildEndedUtc, unityVersion, projectPath, platform, profilePath, outputPath;
-        public string settingsFingerprint;
-        public bool detailedBuildReport, packedAssetsAvailable;
-        public string[] staleAtCapture;
-        public string[] coverageNotes;
-        public List<OutputSize> outputs = new List<OutputSize>();
-        public List<PackedSize> packedAssets = new List<PackedSize>();
-        public List<AssetSize> assets = new List<AssetSize>();
-        public List<SizeFinding> findings = new List<SizeFinding>();
-    }
-
-    [Serializable] public sealed class OutputSize
-    {
-        public string path, role, compression, lastWriteUtc;
-        public long fileBytes = -1, compressedDownloadBytes = -1, buildReportBytes = -1;
-    }
-
-    [Serializable] public sealed class PackedSize
-    {
-        public string container, path, type, guid;
-        public long localId, packedBytes;
-    }
-
-    [Serializable] public sealed class AssetSize
-    {
-        public string path, sourcePath, guid, type, inclusion, dependencyHash, sourceWriteUtc, metaWriteUtc;
-        public long sourceBytes = -1, importedBytes = -1, packedBytes = -1, compressedDownloadBytes = -1;
-        public long estimatedRgbaBaseBytes = -1;
-        public TextureSizeSettings texture;
-        public AudioSizeSettings audio;
-    }
-
-    [Serializable] public sealed class TextureSizeSettings
-    {
-        public int sourceWidth, sourceHeight, importedWidth, importedHeight, maxSize;
-        public bool platformOverride, sourceHasAlpha, alphaIsTransparency, readable, mipmaps;
-        public string platform, format, actualFormat, compression, alphaSource, alphaUsage, npotScale, spriteMode;
-        public bool crunch;
-    }
-
-    [Serializable] public sealed class AudioSizeSettings
-    {
-        public string platform, compression, loadType, sampleRateSetting;
-        public bool platformOverride, forceToMono, preloadAudioData, loadInBackground;
-        public float quality, duration;
-        public int channels, frequency;
-    }
-
-    [Serializable] public sealed class SizeFinding
-    {
-        public string path, code, severity, reason, evidence, recommendation;
-    }
-
     /// <summary>Read-only build inventory. All Unity API calls must run on the Editor main thread.</summary>
     public static class BuildSizeInventory
     {
@@ -109,7 +53,10 @@ namespace CrazyGames.Reporting
         public static SizeInventory Read(string path = null)
         {
             var inventory = JsonUtility.FromJson<SizeInventory>(File.ReadAllText(path ?? LatestPath));
-            if (inventory == null || inventory.schemaVersion != 1) throw new InvalidDataException("Unsupported inventory schema");
+            if (inventory == null || inventory.schemaVersion < 1 || inventory.schemaVersion > SizeInventory.CurrentSchemaVersion)
+                throw new InvalidDataException("Unsupported inventory schema");
+            // Schema 1 snapshots have no categories; derive them with the same rules.
+            if (inventory.categories == null || inventory.categories.Count == 0) SizeAnalysis.Rollup(inventory);
             return inventory;
         }
 
@@ -124,16 +71,16 @@ namespace CrazyGames.Reporting
             if (report == null) throw new InvalidOperationException("No Unity BuildReport exists. Build the player first.");
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException("Latest build did not succeed; the last successful inventory is preserved.");
-            if (File.Exists(LatestPath))
+            var previous = ReadPreviousOrQuarantine(out var previousEnded);
+            if (previous != null)
             {
-                var previous = Read();
                 if (previous.buildId == report.summary.guid.ToString())
                 {
                     if (BuildSizeInventoryCallback.Complete(report))
                         WriteAttempt("Succeeded", previous.buildId, "Existing successful inventory preserved.");
                     return LatestPath;
                 }
-                if (DateTime.Parse(previous.buildEndedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind) > report.summary.buildEndedAt.ToUniversalTime())
+                if (previousEnded > report.summary.buildEndedAt.ToUniversalTime())
                     throw new InvalidOperationException("An older build cannot replace the last successful inventory.");
             }
             // Capture an older report only as historical evidence: current importer settings may have changed.
@@ -167,7 +114,8 @@ namespace CrazyGames.Reporting
                 snapshot.packedAssets.Add(new PackedSize
                 {
                     container = pack.shortPath, path = path, type = entry.type?.FullName ?? "Unknown",
-                    guid = entry.sourceAssetGUID.ToString(), localId = unchecked((long)entry.id), packedBytes = checked((long)entry.packedSize)
+                    guid = entry.sourceAssetGUID.ToString(), localId = unchecked((long)entry.id), packedBytes = checked((long)entry.packedSize),
+                    category = SizeAnalysis.CategoryForType(entry.type?.FullName)
                 });
                 if (!assets.TryGetValue(path, out var asset))
                     assets[path] = asset = new AssetSize { path = path, packedBytes = 0, inclusion = "packed", type = entry.type?.FullName ?? "Unknown" };
@@ -191,6 +139,8 @@ namespace CrazyGames.Reporting
                 Evaluate(snapshot, asset);
             }
             CaptureOutputs(report, snapshot, notes);
+            SizeAnalysis.Rollup(snapshot);
+            notes.Add("Categories: packed objects by type; outputs by file. downloadBytes counts .data, .wasm, .framework.js, .loader.js and StreamingAssets as stored on disk; per-asset-category download bytes are unknown because those assets share the compressed .data file.");
             snapshot.staleAtCapture = ChangedSinceBuild(snapshot).ToArray();
             snapshot.coverageNotes = notes.ToArray();
             // Keep immutable snapshots; atomically replace only after complete serialization succeeds.
@@ -201,6 +151,42 @@ namespace CrazyGames.Reporting
             WriteAttempt("Succeeded", snapshot.buildId, "");
             BuildSizeInventoryCallback.Complete(report);
             return LatestPath;
+        }
+
+        /// <summary>
+        /// Reads latest-success.json for the replacement checks. An unreadable, newer-schema or undated snapshot must not
+        /// block every later capture: it is renamed to .corrupt, a warning is logged, and capture continues without it.
+        /// </summary>
+        private static SizeInventory ReadPreviousOrQuarantine(out DateTime endedUtc)
+        {
+            endedUtc = DateTime.MinValue;
+            if (!File.Exists(LatestPath)) return null;
+            string problem;
+            try
+            {
+                var previous = Read();
+                if (!string.IsNullOrEmpty(previous.buildId) && !string.IsNullOrEmpty(previous.buildEndedUtc)
+                    && DateTime.TryParse(previous.buildEndedUtc, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var ended))
+                {
+                    endedUtc = ended.ToUniversalTime();
+                    return previous;
+                }
+                problem = "missing buildId or buildEndedUtc";
+            }
+            catch (Exception ex) { problem = ex.Message; }
+            string quarantine = LatestPath + ".corrupt";
+            try
+            {
+                if (File.Exists(quarantine)) quarantine = LatestPath + "." + DateTime.UtcNow.Ticks + ".corrupt";
+                File.Move(LatestPath, quarantine);
+                Debug.LogWarning($"WebGL Optimizer inventory: the previous latest-success.json could not be used ({problem}). It was renamed to {quarantine}; capturing without a previous snapshot.");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"WebGL Optimizer inventory: the previous latest-success.json could not be used ({problem}) or renamed ({ex.Message}); it will be replaced.");
+            }
+            return null;
         }
 
         private static void Inspect(AssetSize asset, string platform, bool importedForTarget)
@@ -214,25 +200,16 @@ namespace CrazyGames.Reporting
             asset.dependencyHash = AssetDatabase.GetAssetDependencyHash(asset.path).ToString();
             asset.type = AssetDatabase.GetMainAssetTypeAtPath(asset.path)?.FullName ?? asset.type ?? "Unknown";
             var importer = AssetImporter.GetAtPath(asset.path);
+            ReadImporterSettings(asset, importer, platform);
+            if (!importedForTarget) return;
             if (importer is TextureImporter texture)
             {
-                texture.GetSourceTextureWidthAndHeight(out int width, out int height);
-                var effective = ImporterOptimization.EffectiveTextureSettings(texture, platform);
-                var loaded = importedForTarget ? AssetDatabase.LoadAssetAtPath<Texture2D>(asset.path) : null;
-                asset.texture = new TextureSizeSettings
-                {
-                    sourceWidth = width, sourceHeight = height, importedWidth = loaded == null ? 0 : loaded.width,
-                    importedHeight = loaded == null ? 0 : loaded.height, maxSize = effective.maxTextureSize,
-                    platform = platform, platformOverride = effective.overridden, format = effective.format.ToString(),
-                    actualFormat = loaded == null ? "Unknown" : loaded.format.ToString(), compression = effective.textureCompression.ToString(),
-                    crunch = effective.crunchedCompression, sourceHasAlpha = texture.DoesSourceTextureHaveAlpha(),
-                    alphaSource = texture.alphaSource.ToString(), alphaIsTransparency = texture.alphaIsTransparency,
-                    alphaUsage = texture.alphaSource == TextureImporterAlphaSource.None ? "discarded-by-importer" : "not-scanned",
-                    readable = texture.isReadable, mipmaps = texture.mipmapEnabled, npotScale = texture.npotScale.ToString(),
-                    spriteMode = texture.spriteImportMode.ToString()
-                };
+                var loaded = AssetDatabase.LoadAssetAtPath<Texture2D>(asset.path);
                 if (loaded != null)
                 {
+                    asset.texture.importedWidth = loaded.width;
+                    asset.texture.importedHeight = loaded.height;
+                    asset.texture.actualFormat = loaded.format.ToString();
                     asset.estimatedRgbaBaseBytes = (long)loaded.width * loaded.height * 4;
                     if (TextureStorage != null) asset.importedBytes = (long)TextureStorage.Invoke(null, new object[] { loaded });
                     if (texture.isReadable && (long)loaded.width * loaded.height <= 16000000 && texture.alphaSource != TextureImporterAlphaSource.None)
@@ -244,23 +221,83 @@ namespace CrazyGames.Reporting
             }
             else if (importer is AudioImporter audio)
             {
+                var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(asset.path);
+                if (clip != null)
+                {
+                    asset.audio.duration = clip.length;
+                    asset.audio.channels = clip.channels;
+                    asset.audio.frequency = clip.frequency;
+                }
+                using (var serialized = new SerializedObject(audio))
+                {
+                    var size = serialized.FindProperty("m_PreviewData.m_CompSize");
+                    if (size != null) asset.importedBytes = size.longValue;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fills texture, audio and model settings from the importer only: nothing is loaded or reimported, so this is cheap
+        /// enough for every Build Logs row. Imported sizes and formats stay unknown (0 / "Unknown").
+        /// </summary>
+        internal static void ReadImporterSettings(AssetSize asset, AssetImporter importer, string platform)
+        {
+            if (importer is TextureImporter texture)
+            {
+                texture.GetSourceTextureWidthAndHeight(out int width, out int height);
+                var effective = ImporterOptimization.EffectiveTextureSettings(texture, platform);
+                asset.texture = new TextureSizeSettings
+                {
+                    sourceWidth = width, sourceHeight = height, maxSize = effective.maxTextureSize,
+                    platform = platform, platformOverride = effective.overridden, format = effective.format.ToString(),
+                    actualFormat = "Unknown", compression = effective.textureCompression.ToString(),
+                    crunch = effective.crunchedCompression, crunchEligible = ImporterOptimization.CanEnableCrunch(texture, effective, platform),
+                    sourceHasAlpha = texture.DoesSourceTextureHaveAlpha(),
+                    alphaSource = texture.alphaSource.ToString(), alphaIsTransparency = texture.alphaIsTransparency,
+                    alphaUsage = texture.alphaSource == TextureImporterAlphaSource.None ? "discarded-by-importer" : "not-scanned",
+                    readable = texture.isReadable, mipmaps = texture.mipmapEnabled, npotScale = texture.npotScale.ToString(),
+                    spriteMode = texture.spriteImportMode.ToString(), textureType = texture.textureType.ToString()
+                };
+            }
+            else if (importer is AudioImporter audio)
+            {
                 var settings = ImporterOptimization.EffectiveAudioSettings(audio, platform);
-                var clip = importedForTarget ? AssetDatabase.LoadAssetAtPath<AudioClip>(asset.path) : null;
                 asset.audio = new AudioSizeSettings
                 {
                     platform = platform, platformOverride = !string.IsNullOrEmpty(platform) && audio.ContainsSampleSettingsOverride(platform),
                     compression = settings.compressionFormat.ToString(), loadType = settings.loadType.ToString(),
                     sampleRateSetting = settings.sampleRateSetting.ToString(), quality = settings.quality,
-                    forceToMono = audio.forceToMono, preloadAudioData = settings.preloadAudioData, loadInBackground = audio.loadInBackground,
-                    duration = clip == null ? 0 : clip.length, channels = clip == null ? 0 : clip.channels, frequency = clip == null ? 0 : clip.frequency
+                    forceToMono = audio.forceToMono, preloadAudioData = settings.preloadAudioData, loadInBackground = audio.loadInBackground
                 };
-                using (var serialized = new SerializedObject(audio))
+            }
+            else if (importer is ModelImporter model)
+            {
+                asset.model = new ModelSizeSettings
                 {
-                    var size = serialized.FindProperty("m_PreviewData.m_CompSize");
-                    if (size != null && importedForTarget) asset.importedBytes = size.longValue;
-                }
+                    readable = model.isReadable, optimizePolygons = model.optimizeMeshPolygons, optimizeVertices = model.optimizeMeshVertices,
+                    meshCompression = model.meshCompression.ToString()
+                };
             }
         }
+
+        /// <summary>
+        /// Live check for one Build Logs row: current importer settings for the active platform, same rules as the inventory.
+        /// Returns an empty list for assets without a texture, audio or model importer.
+        /// </summary>
+        internal static List<SizeFinding> LiveUnoptimizedIssues(string path, long packedBytes)
+        {
+            if (string.IsNullOrEmpty(path) || (!path.StartsWith("Assets/", StringComparison.Ordinal) && !path.StartsWith("Packages/", StringComparison.Ordinal)))
+                return new List<SizeFinding>();
+            var importer = AssetImporter.GetAtPath(path);
+            if (!(importer is TextureImporter) && !(importer is AudioImporter) && !(importer is ModelImporter)) return new List<SizeFinding>();
+            var asset = new AssetSize { path = path, packedBytes = packedBytes };
+            ReadImporterSettings(asset, importer, ActivePlatform.Current.ImporterPlatform);
+            return SizeAnalysis.UnoptimizedIssues(asset);
+        }
+
+        /// <summary>Unoptimized assets in the latest inventory, largest first. Same rows as build_sizes.py unoptimized.</summary>
+        public static List<Dictionary<string, object>> UnoptimizedAssets(string code = null, string category = null) =>
+            SizeAnalysis.Unoptimized(Read(), code, category);
 
         internal static void Evaluate(SizeInventory snapshot, AssetSize asset)
         {
@@ -278,10 +315,6 @@ namespace CrazyGames.Reporting
                     Add(snapshot, asset, "texture-npot", "info", "Source has a non-power-of-two dimension; effective format and scaling determine allocation.", evidence, "Compare actual imported and packed bytes. Do not pad to square or change Single to Multiple as a size fix; slicing can break references.");
                 if (t.sourceWidth != t.sourceHeight)
                     Add(snapshot, asset, "texture-non-square", "info", "Source is non-square; this alone is not an optimization defect.", evidence, "Keep aspect ratio and verify target format constraints; square padding can increase allocation.");
-                if (t.compression == "Uncompressed" || t.actualFormat == "RGBA32" || t.actualFormat == "RGB24" || t.actualFormat == "ARGB32")
-                    Add(snapshot, asset, "texture-uncompressed", "warning", "Effective texture settings or imported format indicate uncompressed storage.", evidence, "Evaluate a supported compressed format for the browser/GPU targets and visually validate after rebuilding.");
-                if (Math.Max(t.importedWidth, t.importedHeight) > 2048)
-                    Add(snapshot, asset, "texture-dimensions", "warning", "Imported texture exceeds 2048 pixels on one axis.", evidence, "Compare to maximum on-screen size before reducing the platform max size.");
                 if (t.readable)
                     Add(snapshot, asset, "texture-readable", "warning", "Read/Write retains a CPU-accessible texture copy.", evidence, "Disable only after checking runtime pixel access. This is primarily a memory concern, not a guaranteed download saving.");
                 if (t.mipmaps)
@@ -289,8 +322,15 @@ namespace CrazyGames.Reporting
                 if (t.sourceHasAlpha && t.alphaSource != "None")
                     Add(snapshot, asset, "texture-alpha-review", "info", "Source contains an alpha channel. Observed imported usage: " + t.alphaUsage + ".", evidence, "Check pixel alpha usage before discarding alpha or changing compression; preserve cutout edges.");
             }
-            if (asset.audio != null && asset.audio.compression == "PCM")
-                Add(snapshot, asset, "audio-pcm", "warning", "Effective audio format is PCM.", JsonUtility.ToJson(asset.audio), "Evaluate compressed audio and quality for the target; preserve short latency-sensitive effects where justified.");
+            var issues = SizeAnalysis.UnoptimizedIssues(asset);
+            string settings = asset.texture != null ? JsonUtility.ToJson(asset.texture) : asset.audio != null ? JsonUtility.ToJson(asset.audio)
+                : asset.model != null ? JsonUtility.ToJson(asset.model) : "";
+            foreach (var issue in issues)
+            {
+                issue.evidence = settings;
+                snapshot.findings.Add(issue);
+            }
+            SizeAnalysis.MarkUnoptimized(asset, issues);
             if (asset.type != null && (asset.type.IndexOf("Font", StringComparison.OrdinalIgnoreCase) >= 0 || asset.path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) || asset.path.EndsWith(".otf", StringComparison.OrdinalIgnoreCase)))
                 Add(snapshot, asset, "font-review", "info", "Font contributor is present in the inventory.", "packedBytes=" + asset.packedBytes, "Audit character coverage, TMP atlas textures and fallback chains before subsetting fonts.");
             if (asset.type != null && asset.type.IndexOf("Shader", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -323,8 +363,41 @@ namespace CrazyGames.Reporting
                 string lower = output.path.ToLowerInvariant();
                 output.compression = lower.EndsWith(".br") ? "brotli" : lower.EndsWith(".gz") ? "gzip" : lower.EndsWith(".unityweb") ? "unity-fallback-unknown-codec" : "none-or-unknown";
                 if (output.compression != "none-or-unknown") output.compressedDownloadBytes = output.fileBytes;
+                output.uncompressedBytes = output.compression == "none-or-unknown" ? output.fileBytes : DecompressedLength(output.path, output.compression);
                 s.outputs.Add(output);
             }
+        }
+
+        /// <summary>Decompressed length of a .gz or .br file, or -1 when the codec is unavailable or the file is unreadable.</summary>
+        internal static long DecompressedLength(string path, string compression)
+        {
+            try
+            {
+                if (!File.Exists(path)) return -1;
+                using (var file = File.OpenRead(path))
+                {
+                    Stream stream = null;
+                    if (compression == "gzip") stream = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
+                    else if (compression == "brotli")
+                    {
+                        // BrotliStream is not part of every Unity API profile; use it only when the runtime provides it.
+                        var type = Type.GetType("System.IO.Compression.BrotliStream, System.IO.Compression.Brotli")
+                            ?? Type.GetType("System.IO.Compression.BrotliStream, System.IO.Compression");
+                        if (type == null) return -1;
+                        stream = (Stream)Activator.CreateInstance(type, file, System.IO.Compression.CompressionMode.Decompress);
+                    }
+                    if (stream == null) return -1;
+                    using (stream)
+                    {
+                        var buffer = new byte[81920];
+                        long total = 0;
+                        int read;
+                        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) total += read;
+                        return total;
+                    }
+                }
+            }
+            catch (Exception) { return -1; }
         }
 
         internal static string ResolveSource(string path)

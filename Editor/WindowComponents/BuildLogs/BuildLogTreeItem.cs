@@ -11,6 +11,9 @@ namespace CrazyOptimizer.Editor.WindowComponents.BuildLogs
         public readonly string sizeUnit;
         public float sizePercentage { get; internal set; }
         public readonly string filePath;
+        /// <summary>Size findings from SizeAnalysis.UnoptimizedIssues for the current importer settings; empty when optimized or not checked.</summary>
+        internal System.Collections.Generic.List<CrazyGames.Reporting.SizeFinding> unoptimizedIssues = new System.Collections.Generic.List<CrazyGames.Reporting.SizeFinding>();
+        internal bool IsUnoptimized => unoptimizedIssues.Count > 0;
 
         public double sizeInBytes
         {
